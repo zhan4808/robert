@@ -10,9 +10,15 @@ series: LLM inference without NVLink
 part: 1
 ---
 
+<Note title="summary">
+- At decode sizes, a tensor-parallel all-reduce without NVLink is almost all fixed per-step startup cost. Bandwidth and stragglers barely matter.
+- Crossing Ethernet adds more fixed cost, and most of it sits on the hosts (NCCL's proxy thread, the NIC's side of PCIe), not on the wire.
+- If the model fits in one box, keep tensor parallelism inside it and scale with replicas. Profile in CUDA-graph mode and check which protocol NCCL picked.
+</Note>
+
 The cheapest way to serve a big model right now is starting to look like a box of workstation GPUs. A card in the RTX Pro 6000 class has plenty of memory and compute for what it costs. What it doesn't have is NVLink, so the GPUs talk to each other over PCIe, and once a model needs more than one box, over Ethernet.
 
-I spent the fall in Astera Labs' CTO office measuring what that actually costs. The setup was two 8-GPU PCIe boxes joined by 400G RoCE Ethernet through a single switch. We served MoE models (GLM-5.3-Flash, Qwen3.5-122B and a few others) with vLLM on 4, 8 and 16 GPUs, and profiled every decode step.
+I spent the fall in Astera Labs' CTO office measuring what that actually costs. The setup was two 8-GPU PCIe boxes joined by 400G RoCE (RDMA over Converged Ethernet) through a single switch. We served mixture-of-experts (MoE) models with vLLM on 4, 8 and 16 GPUs, including GLM-5.3-Flash and Qwen3.5-122B, and profiled every decode step.
 
 <Diagram name="rig" caption="The rig. Inside a box, GPUs talk over PCIe; any tensor-parallel group bigger than eight has to cross the Ethernet switch." />
 

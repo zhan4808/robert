@@ -10,6 +10,12 @@ series: LLM inference without NVLink
 part: 2
 ---
 
+<Note title="summary">
+- NCCL picks an algorithm and protocol for every call from built-in link estimates, not from measurements of your fabric.
+- Inside one PCIe box the defaults land close to optimal. Across Ethernet, NCCL stays on Ring/LL well into the megabyte range, the slowest reasonable choice for decode-sized messages.
+- A three-line tuner rules file (Tree/LL for small messages, Ring/LL128 in the middle, Ring/Simple for large) matched the best forced setting at every load.
+</Note>
+
 In [part 1](/blog/tp-without-nvlink) I found that on GPUs without NVLink, most all-reduce time is a fixed cost paid on every call, and that crossing Ethernet adds more of it. This post is about the setting that moved that cost more than anything else I tried: which algorithm and protocol NCCL runs at each message size.
 
 Across two PCIe boxes on Ethernet, NCCL's defaults kept the slowest reasonable protocol in exactly the size range decode lives in. The fix ended up being a rules file three lines long.

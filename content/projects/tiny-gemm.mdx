@@ -13,6 +13,9 @@ tags:
   - Quantization
   - GPU Kernels
 featured: true
+# Hidden 2026-12: the launch grid divides by GROUP_SIZE_M, so at M=1 most programs exit early and
+# about 1/16 of C is computed (max_abs_diff ~4e7 in results_a10g_decode.csv). Re-run with a fixed grid before un-hiding.
+hidden: true
 thumb: /thumbs/tiny-gemm.svg
 paperUrl: /tiny-gemm/Tiny-GEMM.pdf
 githubUrl: https://github.com/zhan4808/gemmopt

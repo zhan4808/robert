@@ -2,11 +2,10 @@
 title: Quantizing a Layer Can Make It Slower
 shortTitle: Quantizing Can Make It Slower
 subtitle: an INT8 kernel that beats cuBLAS on big weights and loses on the ones that fit in L2
-date: November 2026
+date: December 2026
 year: 2026
-order: 50
+order: -6
 kind: technical
-hidden: true
 ---
 
 Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that's actually true on an H100, and I ended up with a kernel that is about 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones, with the sign flipping between 32 and 48 MiB.

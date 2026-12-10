@@ -10,6 +10,12 @@ series: LLM inference without NVLink
 part: 4
 ---
 
+<Note title="summary">
+- One serving run sweeps all-reduce sizes from kilobytes (decode) to tens of megabytes (prefill), so no single microbenchmark point stands in for it.
+- KV-cache capacity usually caps the running batch. Past that cap you are benchmarking the queue.
+- Most mistakes produce a plausible wrong number: eager-mode profiles, prefix caching, inherited file limits, power caps. The checklist at the end catches them.
+</Note>
+
 The first three parts of this series leaned on a lot of vLLM runs across 4, 8 and 16 GPUs, and many of them were wrong the first time. This is the field guide I wish I'd had at the start: how to read what a run is actually doing, and how to tell a real number from an artifact.
 
 ## What one step sends

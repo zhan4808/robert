@@ -10,7 +10,13 @@ series: LLM inference without NVLink
 part: 3
 ---
 
-The first two parts were about what a single all-reduce costs when GPUs have no NVLink. This one zooms out to the decision people actually face: you have 16 GPUs in two boxes. Do you join the boxes with RoCE Ethernet or with a PCIe switch fabric, and how should you lay the model out on top?
+<Note title="summary">
+- Inside a box the two fabrics match. Between boxes, a PCIe-fabric hop costs a small fraction of an Ethernet crossing in the decode range.
+- Over Ethernet, two independent TP8 replicas beat one TP16 group. Over the PCIe fabric, TP16 pulls ahead of a single box from medium load and gave the best per-user generation rate we measured.
+- For long-context MLA models, KV-cache capacity matters more than the fabric: PP2 × TP8 beat TP16 by more than any fabric difference.
+</Note>
+
+The first two parts were about what a single all-reduce costs when GPUs have no NVLink. This one zooms out to the decision people actually face: you have 16 GPUs in two boxes. Do you join the boxes with RoCE (RDMA over Converged Ethernet) or with a PCIe switch fabric, and how should you lay the model out on top?
 
 We had both setups side by side. One was the pair of 8-GPU boxes from before, joined by 400G RoCE through an Ethernet switch. The other was a rack with the same GPU model, where the boxes share a PCIe switch fabric instead.
 

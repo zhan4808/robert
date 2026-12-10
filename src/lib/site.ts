@@ -5,9 +5,9 @@ export const SITE_NAME = "Robert Zhang";
 /** Page titles end with the site name, "Projects · Robert Zhang"; the home page is just the name. */
 export const SITE_TITLE_TEMPLATE = `%s · ${SITE_NAME}`;
 export const SITE_DESCRIPTION =
-    "Electrical engineering at Purdue, applied AI at Astera Labs. GPU kernels, ML systems, and the hardware underneath.";
+    "Electrical engineering at Purdue, previously the CTO office at Astera Labs. LLM inference, GPU kernels, and the hardware underneath.";
 /** The one line under the name on the site's share card. */
-export const SITE_TAGLINE = "GPU kernels, ML systems, and the hardware underneath.";
+export const SITE_TAGLINE = "LLM inference, GPU kernels, and the hardware underneath.";
 /** The host as shown in the corner of share cards. */
 export const SITE_HOST = new URL(SITE_URL).host;
 

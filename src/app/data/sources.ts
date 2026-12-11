@@ -27,7 +27,7 @@ export const SOURCES: Record<string, Source> = {
     astera: {
         key: "astera",
         name: "Astera Labs",
-        role: "Office of the CTO, Applied AI",
+        role: "Intern, Applied AI and Office of the CTO",
         dates: "May–Nov 2026",
         summary: "LLM inference performance on PCIe and Ethernet scale-up: NCCL, vLLM, and the fabric underneath.",
         href: "https://www.asteralabs.com",
@@ -83,7 +83,7 @@ export const SOURCES: Record<string, Source> = {
         icon: "/stanfordlogo.svg",
         role: "Student Researcher",
         dates: "2022",
-        summary: "Undergraduate-level research as a high schooler.",
+        summary: "Research internship in high school.",
         href: "https://cornfieldlab.stanford.edu/",
     },
     ibm: {

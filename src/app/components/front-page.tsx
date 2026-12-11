@@ -13,17 +13,16 @@ export default function FrontPage() {
             <h1 className="font-serif text-display font-normal">Robert Zhang</h1>
             <div className="cited-prose flex flex-col gap-4 text-body leading-body text-prose [text-wrap:pretty]">
                 <p>
-                    I just finished up six months at <Cited source="astera">Astera Labs</Cited>, measuring how scale-up
-                    fabrics hold up under LLM inference and building agents for chip design. I wrote up what I learned
-                    in{" "}
+                    I just finished up six months at <Cited source="astera">Astera Labs</Cited>, measuring LLM inference
+                    on GPUs without NVLink and building agents for chip design. I wrote up what I learned in{" "}
                     <Link href="/blog/tp-without-nvlink" className="ink-link">
                         a four-part series
                     </Link>
                     .
                 </p>
                 <p>
-                    Now I&apos;m wrapping up electrical engineering at <Cited source="purdue">Purdue</Cited> and
-                    researching at <Cited source="socet">Purdue SoCET</Cited>. Before that I was at{" "}
+                    Now I&apos;m finishing electrical engineering at <Cited source="purdue">Purdue</Cited> (May 2027)
+                    and doing research in its <Cited source="socet">SoCET lab</Cited>. Before that I was at{" "}
                     <Cited source="sandisk">SanDisk</Cited>, in <Cited source="labs">a couple of research labs</Cited>,
                     and a fellow at <Cited source="comma">Comma Capital</Cited>.
                 </p>

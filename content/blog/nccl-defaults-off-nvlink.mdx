@@ -1,6 +1,6 @@
 ---
-title: "NCCL's Defaults Are Tuned for NVLink. Off It, They Pick Wrong."
-shortTitle: "NCCL's defaults off NVLink"
+title: "NCCL's Defaults Are Tuned for NVLink. Across Ethernet, They Pick Wrong."
+shortTitle: "NCCL's defaults across Ethernet"
 subtitle: "a three-line rules file fixed the protocol choice across Ethernet"
 date: November 15, 2026
 year: 2026
@@ -62,7 +62,7 @@ There was one more oddity. Run the same Ring/LL benchmark across the two boxes s
 
 ## A rule by size, not one override
 
-Benchmarks are one thing and serving is another, so I forced each of the seven algorithm-protocol pairs inside vLLM (TP16 across two boxes) and measured decode steps from 1 to 512 concurrent requests. The winner changed with load: the default at one request, Tree/LL at low load, Tree/LL128 in between, Ring/LL128 at high load.
+Benchmarks are one thing and serving is another, so I ran the default and each of the six algorithm-protocol pairs inside vLLM (TP16 across two boxes) and measured decode steps from 1 to 512 concurrent requests. The winner changed with load: the default at one request, Tree/LL at low load, Tree/LL128 in between, Ring/LL128 at high load.
 
 That's not random. Decode message size tracks concurrency, so most of those winners line up with the size regions from nccl-tests. The fix is a rule by size rather than one global override: Tree/LL for small messages, Ring/LL128 in the middle, Ring/Simple for large.
 
@@ -120,4 +120,4 @@ Symmetric kernels (`-R 2` in nccl-tests, NCCL 2.27 and later) didn't help: they 
 
 Next, in [part 3](/blog/pcie-vs-ethernet-scale-up): the same GPUs joined by a PCIe switch fabric instead of Ethernet, and how the fabric should change the way you lay out a model.
 
-*Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. Shared with permission, with absolute numbers and exact thresholds left out.*
+*Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. Shared with permission, with absolute numbers and exact thresholds left out. The views are mine, not Astera's.*

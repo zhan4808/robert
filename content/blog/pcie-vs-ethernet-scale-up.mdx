@@ -18,7 +18,7 @@ part: 3
 
 The first two parts were about what a single all-reduce costs when GPUs have no NVLink. This one zooms out to the decision people actually face: you have 16 GPUs in two boxes. Do you join the boxes with RoCE (RDMA over Converged Ethernet) or with a PCIe switch fabric, and how should you lay the model out on top?
 
-We had both setups side by side. One was the pair of 8-GPU boxes from before, joined by 400G RoCE through an Ethernet switch. The other was a rack with the same GPU model, where the boxes share a PCIe switch fabric instead.
+We had both setups side by side. One was the pair of 8-GPU boxes from before, joined by 400G RoCE through an Ethernet switch. The other was a rack with the same GPU model, where the boxes share a PCIe switch fabric instead. Astera makes PCIe switches, so weigh this part with that in mind.
 
 <Diagram name="two-fabrics" caption="The two setups. Inside a box they're the same; only the hop through the middle differs, and the Ethernet hop has a lot more in it." />
 
@@ -76,4 +76,4 @@ Over Ethernet, run independent replicas and keep every tensor-parallel group ins
 
 Every conclusion in this series came from a lot of serving runs, and plenty of them were wrong the first time. [Part 4](/blog/reading-vllm-runs) is about reading a run without fooling yourself.
 
-*Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. Shared with permission, with absolute numbers left out.*
+*Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. Shared with permission, with absolute numbers left out. The views are mine, not Astera's.*

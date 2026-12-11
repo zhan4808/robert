@@ -364,7 +364,7 @@ export function TwoNics() {
         { tone: "orange", width: 2 }
     );
     s.arrow(60, 128, 46, 80, { tone: "orange", width: 2 });
-    s.text(360, 228, "the ring leaves and enters each box once: two NICs per box ever see ring traffic", {
+    s.text(360, 228, "each ring leaves and enters each box once, so two NICs per box see its traffic", {
         anchor: "middle",
         size: 12,
         tone: "orange",

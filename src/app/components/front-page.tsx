@@ -23,7 +23,14 @@ export default function FrontPage() {
                 </p>
                 <p>
                     My past work includes systems software for our AI accelerator at <Cited source="socet">SoCET</Cited>
-                    , ML trim optimization at <Cited source="sandisk">SanDisk</Cited>, doing MLA and quantization
+                    , ML trim optimization at <Cited source="sandisk">SanDisk</Cited>, doing{" "}
+                    <Link href="/projects/mla-profiling" className="ink-link">
+                        MLA
+                    </Link>{" "}
+                    and{" "}
+                    <Link href="/blog/quantizing-can-make-it-slower" className="ink-link">
+                        quantization
+                    </Link>{" "}
                     experiments, and <Cited source="labs">a couple research labs</Cited>. I was also a fellow at{" "}
                     <Cited source="comma">Comma Capital</Cited>.
                 </p>

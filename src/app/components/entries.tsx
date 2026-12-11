@@ -106,10 +106,16 @@ const ROW = "grid grid-cols-[4rem_1fr_auto] items-baseline gap-x-5";
 /**
  * One line of the combined index: date, title and what it is. Posts and projects share the same row. A series is
  * its name, how many parts it has, and a line for each part underneath, each linking to its post. In a list with no
- * year headings, `latestYear` makes anything from an earlier year show its year instead of a bare month.
+ * year headings, `latestYear` marks a list with no year headings, so every date carries its year ("Dec '26").
  */
 export function EntryRow({ entry, bare = false, latestYear }: { entry: Entry; bare?: boolean; latestYear?: number }) {
-    const when = latestYear !== undefined && entry.year < latestYear ? String(entry.year) : shortDate(entry.date);
+    const month = shortDate(entry.date);
+    const when =
+        latestYear === undefined
+            ? month
+            : !month || /^\d{4}$/.test(month)
+              ? String(entry.year)
+              : `${month} ’${String(entry.year).slice(-2)}`;
     const head = (
         <Link
             href={entry.href}

@@ -13,9 +13,9 @@ export default function FrontPage() {
             <h1 className="font-serif text-display font-normal">Robert Zhang</h1>
             <div className="cited-prose flex flex-col gap-4 text-body leading-body text-prose [text-wrap:pretty]">
                 <p>
-                    I just finished up six months at <Cited source="astera">Astera Labs</Cited>, measuring how PCIe and
-                    Ethernet scale-up fabrics hold up under LLM inference and building agents for chip design. I wrote
-                    up what I learned in{" "}
+                    I just finished up six months at <Cited source="astera">Astera Labs</Cited>, measuring how scale-up
+                    fabrics hold up under LLM inference and building agents for chip design. I wrote up what I learned
+                    in{" "}
                     <Link href="/blog/tp-without-nvlink" className="ink-link">
                         a four-part series
                     </Link>
@@ -28,8 +28,7 @@ export default function FrontPage() {
                     and a fellow at <Cited source="comma">Comma Capital</Cited>.
                 </p>
                 <p>
-                    Away from a terminal I&apos;m usually hiking somewhere with a big view or watching too much sports,
-                    from Liverpool to F1 to golf. I keep{" "}
+                    I&apos;m usually hiking, food crawling, or watching sports. I keep{" "}
                     <Link href="/gallery" className="ink-link">
                         a few photos
                     </Link>{" "}

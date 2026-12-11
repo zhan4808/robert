@@ -65,8 +65,8 @@ export const SOURCES: Record<string, Source> = {
         name: "Comma Capital",
         role: "Fellow",
         dates: "2025",
-        summary: "Frontier systems and AI infrastructure.",
-        href: "https://commacapital.co",
+        summary: "Pre-seed and seed venture fund in New York.",
+        href: "https://comma.vc",
     },
     stars: {
         key: "stars",

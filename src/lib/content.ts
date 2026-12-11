@@ -96,7 +96,7 @@ export type Entry = {
     title: string;
     date: string;
     year: number;
-    kind: "technical" | "experiment" | "opinion" | "journal" | "project";
+    kind: "technical" | "opinion" | "journal" | "project";
     external?: boolean;
     /** Set on a series row: every visible part, in order. */
     parts?: EntryPart[];

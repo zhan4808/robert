@@ -79,10 +79,10 @@ export const postFrontmatterSchema = z
         /** Hidden posts get no page in production (they still render in `next dev`) and stay out of every list. */
         hidden: z.boolean().optional(),
         /**
-         * What the post is, shown as a small label beside the date: a life entry (the default), research (a measured
-         * study), an experiment (a smaller hands-on test), or opinion (an argument built on public data).
+         * What the post is, shown as a small label beside the date: a life entry (the default), research (something
+         * measured or built and tested), or opinion (an argument built on public data).
          */
-        kind: z.enum(["journal", "technical", "experiment", "opinion"]).default("journal"),
+        kind: z.enum(["journal", "technical", "opinion"]).default("journal"),
         /** Posts that belong together share a series name; `part` is this post's place in it. */
         series: nonEmpty.optional(),
         part: z.number().int().positive().optional(),

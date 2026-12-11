@@ -27,7 +27,6 @@ export default {
                 "kind-project": "var(--project-color)",
                 "kind-life": "var(--life-color)",
                 // Experiments in ochre and opinion in plum, held to the same contrast.
-                "kind-experiment": "var(--experiment-color)",
                 "kind-opinion": "var(--opinion-color)",
                 // Running prose, a step quieter than the foreground so headings and emphasis stand out from it.
                 prose: ink(72),
@@ -105,7 +104,6 @@ export default {
                     "--koi-color": "#c4512a",
                     "--project-color": "#6b7530",
                     "--life-color": "#4a6a96",
-                    "--experiment-color": "#8a6218",
                     "--opinion-color": "#85456f",
                 },
                 ".dark": {
@@ -115,7 +113,6 @@ export default {
                     "--koi-color": "#ec8457",
                     "--project-color": "#a8b35e",
                     "--life-color": "#8ea9d6",
-                    "--experiment-color": "#d6ad62",
                     "--opinion-color": "#cf9cc2",
                 },
             });

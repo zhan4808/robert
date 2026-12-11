@@ -1,10 +1,10 @@
 ---
-title: "Profiling MLA's Absorbed-Projection BMMs on H100, and Why INT4 Didn't Help"
+title: "Profiling MLA on an H100: Why INT4 Weights Made It Slower"
 shortTitle: MLA Profiling
-description: In eager mode at batch size 1, MLA's absorbed projection BMMs take 61% of attention-layer time on DeepSeek-V3 shapes. Weight-only INT4 keeps quality but runs at about half the speed of FP16, partly because the weights sit in L2 in an isolated benchmark loop and mostly because the kernel is bound by dequantization.
-longDescription: MLA keeps a compact latent per token instead of full K and V, and folds the up-projections into two batched matmuls per layer. I profiled those BMMs on H100 with DeepSeek-V3 shapes and tried weight-only INT4 on them. Dequantization overhead keeps the INT4 kernel at about 2.7× its memory cost, in a warm single-operator loop L2 residency takes away what is left of the upside at the 16 MB MLA shape, and a W8A8 kernel that skips dequantization wins only once the weights no longer fit in L2.
+description: Two small matmuls in DeepSeek's attention take more time than the attention kernel at batch size 1, and 4-bit weights made them about twice as slow.
+longDescription: DeepSeek's Multi-head Latent Attention (MLA) shrinks the KV cache by storing one compressed vector per token, then uses two batched matmuls per layer to connect that vector to the 128 attention heads. I measured those matmuls on an H100 with DeepSeek-V3 shapes and tried to speed them up with quantized weights.
 date: August 2026
-updated: "2026-11-21"
+updated: "2026-12-11"
 year: 2026
 order: 1
 tags:
@@ -21,126 +21,129 @@ paperUrl: /mla-profiling/paper.pdf
 githubUrl: https://github.com/zhan4808/sglang
 ---
 
-<Section id="motivation" title="Motivation">
-  Multi-head Latent Attention (MLA) is the attention design in DeepSeek-V2 and V3. Each token's KV cache entry is a 512-dimensional latent plus a 64-dimensional RoPE key, 576 values in all, instead of full per-head keys and values, so the attention kernel reads far less memory.
+<Note title="summary">
+- At batch size 1, MLA's two projection matmuls take 61% of the attention layer's time, more than the attention kernel. That's in eager mode. Inside a CUDA graph each one drops from about 17 µs to 4.8 µs.
+- Their weights are a fixed 16 MB each, so 4-bit weights looked like an easy win: almost no accuracy cost (+0.05 perplexity) and a predicted 3.9× speedup. My INT4 kernel ran at about half the speed of FP16 instead.
+- Most of the loss is the kernel itself. Unpacking 4-bit values makes it take 2.7× longer than its memory traffic needs, and it loses to FP16 (0.89×) even when FP16 has to read from HBM.
+- The rest is the cache. In a benchmark loop the 16 MB fits in the H100's L2, which really holds about 36 MB, not the 50 MB on the spec sheet. That drops INT4 from 0.89× to 0.52×.
+- An INT8 kernel that skips the unpacking (W8A8) is 1.4 to 1.5× faster than FP16 once the weights pass about 36 MB, and slower below that. In a real engine the weights come from HBM, so that's the version worth testing there.
+- Default NCU flushes the cache and per-launch event timing has a 15 µs floor, so both hide this effect. I now time microsecond kernels inside CUDA graphs.
+</Note>
 
-  The latent still has to meet the per-head query and value spaces somewhere. In the weight-absorbed form that serving engines use, that happens in two batched matmuls per layer, and they run every layer for every token with weight matrices that do not depend on batch size or sequence length. Attention kernel benchmarks time the kernel on its own, so these BMMs fall outside them. I wanted to know how much time they take, and whether quantizing their weights would make them cheaper.
+<Section id="background" title="What the two matmuls do">
+  MLA stores each token's KV cache entry as a 512-value latent vector plus a 64-value RoPE key: 576 values, instead of a full key and value for each of the 128 heads. That's why MLA's attention kernel reads so little memory.
+
+  Serving engines never expand the latent back into per-head keys and values. They fold the expansion weights (the up-projections) into two batched matmuls, or BMMs:
+
+  - BMM1 multiplies each head's query by that head's key up-projection, so attention scores are computed straight against the latent.
+  - BMM2 takes the attention output, which is still a latent vector, and multiplies it by the value up-projection to get each head's 128-value output.
+
+  On DeepSeek-V3 shapes each BMM is 128 small matmuls, one per head, of a \[batch × 128] matrix by a \[128 × 512] matrix or the reverse. The weights are 128 × 128 × 512 × 2 bytes = 16 MB per BMM in FP16, whatever the batch size or context length. Attention kernel benchmarks time only the attention kernel, so these BMMs don't show up in them.
 </Section>
 
-<Section id="absorbed-bmms" title="The absorbed projection BMMs">
-  With weight absorption, MLA never builds full K or V. BMM1 multiplies each head's query by that head's key up-projection, so attention scores are computed directly against the 512-dimensional latent. BMM2 takes the attention output, which is still in latent space, and multiplies it by the value up-projection to get back to each head's 128-dimensional output. On DeepSeek-V3 shapes (128 heads, 61 layers) each one is a \[128, bs, 128] × \[128, 128, 512] batched GEMM or its transpose: 128 independent small matmuls.
-
-  The weight per BMM is 128 × 128 × 512 × 2 bytes = 16 MB in FP16, and it is the same at every batch size.
-
-  I timed both BMMs separately from the FlashInfer MLA attention kernel with per-launch CUDA events, in eager mode. At batch size 1 the two BMMs take 35.6 µs per layer against 23.0 µs for the attention kernel, so they are 61% of attention-layer time, or 2.17 ms per token across 61 layers. That share drops as batch size grows: the BMM time stays near 35 µs through bs=128 while attention time grows with the batch.
+<Section id="cost" title="How much time they take">
+  I timed both BMMs separately from the FlashInfer MLA attention kernel, launch by launch with CUDA events and no CUDA graph (eager mode). At batch size 1 the two BMMs take 35.6 µs per layer and the attention kernel 23.0 µs, so the BMMs are 61% of the time. Across 61 layers that's 2.17 ms per token.
 
   <Figure
-    src="/mla-profiling/recon_overhead.webp"
-    alt="Per-layer time split between the absorbed projection BMMs and the attention kernel across batch sizes"
-    caption="Per-layer time split between the absorbed projection BMMs (red, labelled reconstruction in the plot) and the attention kernel (blue), eager mode, CUDA-event timed. The BMMs are 61% of the total at bs=1 and stay near 35 µs through bs=128."
+    src="/mla-profiling/time_split.webp"
+    alt="Per-layer time of the two absorbed BMMs and the attention kernel across batch sizes, with the BMMs' share of the total"
+    caption="Per-layer time, eager mode, DeepSeek-V3 shapes, 2,048-token context. The BMMs stay near 35 µs through batch size 128 while attention grows with the batch, so their share falls from 61% to 16%."
   />
 
-  These are eager-mode numbers, and they carry the launch floor described below. With CUDA-graph timing a single 16 MB BMM takes about 4.8 µs instead of about 17 µs, so an engine that captures decode in a graph will see a much smaller absolute cost. The ratio to attention moves less, since the attention kernel carries the same floor.
+  BMM time stays near 35 µs up to batch size 128 because the weights, not the batch, are most of the bytes. Attention time grows with the batch, so the BMMs' share falls to 20% at 128 and 16% at 512.
 
-  By arithmetic intensity, every one of these BMMs is memory-bound: intensity reaches 93 only at bs=1024, against a crossover of 295 on H100 (989 TFLOPS over 3.35 TB/s).
+  These eager numbers include a fixed cost of about 15 µs per launch. Inside a CUDA graph, which is how most engines run decode, one BMM takes 4.8 µs instead of about 17 µs. The attention kernel carries the same fixed cost, so the BMMs' share of the layer moves less than their absolute time does.
 
-  <Figure
-    src="/mla-profiling/roofline.webp"
-    alt="Single-level H100 roofline with the absorbed projection BMMs plotted"
-    caption="The single-level HBM roofline I started from, with the BMMs plotted from event timing. Every point sits on the memory-bound slope. This is the model that predicted a large INT4 win, and it is missing both the L2 tier and the launch floor."
-  />
+  They're also memory-bound. At batch size 1 they do about 1 FLOP per byte read, and even at batch size 1024 only 93. An H100 needs about 295 (989 TFLOPS over 3.35 TB/s) before compute becomes the limit. So their speed should come down to how many bytes they read.
 </Section>
 
-<Section id="int4" title="Trying weight-only INT4">
-  The weights dominate the bytes moved, so the obvious move is to shrink them. Under an HBM-only roofline, reading 4 MB instead of 16 MB predicts a 3.9× speedup at bs=1.
+<Section id="int4" title="Trying INT4 weights">
+  Since the weights are most of the bytes, shrinking them is the obvious fix. Going from 16-bit to 4-bit weights cuts 16 MB to about 4 MB, and a roofline that only counts HBM traffic predicts 3.9× faster at batch size 1.
 
-  First I checked quality. On DeepSeek-V2-Lite (15.7B, same MLA architecture), wikitext-2 perplexity is 5.727 in FP16, 5.777 with only the absorbed projection weights in INT4 (+0.051), and 11.784 with every linear layer in INT4 (+6.057). Quantizing just these weights costs very little.
+  Accuracy first. I used DeepSeek-V2-Lite, which has the same MLA design at 15.7B parameters and fits on one GPU. Wikitext-2 perplexity is 5.727 in FP16 and 5.777 with only these projection weights in INT4, a change of +0.05. Putting every linear layer in INT4 instead gives 11.784. Quantizing just these weights costs almost nothing.
 
-  <Figure
-    src="/mla-profiling/ppl.webp"
-    alt="Perplexity for FP16, selective INT4, and all-linear INT4"
-    caption="Wikitext-2 perplexity on DeepSeek-V2-Lite. INT4 on the absorbed projection weights adds 0.051. INT4 on every linear layer more than doubles perplexity."
-  />
+  Then speed. I wrote a W4A16 Triton kernel (4-bit weights, 16-bit activations). One launch covers all 128 heads, each block unpacks INT4 weights to FP16 in registers, and `tl.dot` runs the matmul on the tensor cores.
 
-  Then I wrote a batched W4A16 Triton kernel: the head dimension goes into the launch grid so all 128 heads run in one launch, INT4 weights are unpacked to FP16 in registers, and the matmul uses `tl.dot` on tensor cores. Throughout this page, speedup means FP16 time divided by INT4 time, so anything under 1× means INT4 is slower.
-
-  With event timing at bs=1, cuBLAS FP16 took 0.036 ms and my INT4 kernel 0.073 ms: a speedup of 0.49×, not 3.9×. The speedup fell further at larger batch sizes.
-
-  <Figure
-    src="/mla-profiling/l2barrier.webp"
-    alt="Roofline-predicted versus measured INT4 speedup over FP16 by batch size"
-    caption="Roofline-predicted INT4 speedup (green) against measured speedup (red), event-timed. At bs=1 the prediction is 3.9× and the measurement 0.49×."
-  />
+  On this page, speedup means FP16 time divided by INT4 time, so anything under 1× means INT4 is slower. At batch size 1, cuBLAS FP16 took 36 µs per launch and my kernel 73 µs, a speedup of 0.49×. Inside a CUDA graph it was 4.8 µs against 9.1 µs, or 0.52×, and larger batches were worse. The prediction was 3.9× faster. The kernel was about 2× slower.
 </Section>
 
-<Section id="measurement" title="Measuring the cache">
-  The obvious explanation is that the 16 MB weights fit in H100's 50 MB L2, so INT4 saves HBM bandwidth that was never the bottleneck. Checking that takes more care than it looks, because the two standard tools both hide the effect by default.
+<Section id="why" title="Why INT4 was slower">
+  Two explanations fit. The 16 MB of FP16 weights might sit in the H100's 50 MB L2 cache, so FP16 never pays for HBM and INT4 saves bytes that weren't costing anything. Or the INT4 kernel is limited by the work of unpacking weights, not by memory.
 
-  NCU flushes the caches before every measured launch: kernel replay defaults to `--cache-control all`, so a default run can't see L2 residency at any size. Collected with `--cache-control none` in a warm loop, `torch.bmm` re-reads 4.0 MB from DRAM per launch at the 16 MB shape, so about 75% of the weight bytes come from L2. At 32 MB it re-reads 2.2 MB. At 40 MB and above, essentially the whole weight comes from DRAM again.
+  To separate them I kept the 16 MB shape fixed and, inside a CUDA graph, cycled each launch through several separate copies of the weights. With one copy the weights stay in L2. With six copies the working set is 96 MB, so FP16 has to read from HBM every time.
 
-  So the effective capacity is about 36 MB, not the nominal 50 MB, and the cliff sits between 32 and 40 MB. Below the cliff L2 serves these weights at 3.5 to 4.6 TB/s, with an incremental slope of 6.3 TB/s: above the 3.35 TB/s HBM peak, which is only possible with L2 serving part of it, but far from L2's headline bandwidth.
+  | Setup (16 MB weights, batch size 1) | Time per BMM | Speedup vs FP16 in L2 |
+  | ----------------------------------- | ------------ | --------------------- |
+  | FP16, weights stay in L2 (1 copy)   | 4.8 µs       | 1.00×                 |
+  | FP16, forced to HBM (6 copies)      | 8.3 µs       | 0.58×                 |
+  | INT4 W4A16 (1 or 6 copies)          | 9.1 to 9.3 µs | 0.52×                |
 
-  Per-launch CUDA-event timing has a floor near 15.5 µs on this stack: a 0.5 MB bmm times the same as a 16 MB one, which makes latency look flat across exactly the sizes where the cache matters. Timed inside a CUDA graph, the same FP16 kernel goes from 3.5 µs at 8 MB to 7.3 µs at 32 MB, then jumps to 16.6 µs at 40 MB.
+  Three things follow from this table:
 
-  What I check before believing a number like these:
+  - FP16 slows by 3.5 µs when forced to HBM, about the time it takes to reload the 12 MB that L2 had been serving.
+  - INT4 barely notices, since its 4 MB of weights is small either way.
+  - Even against FP16 reading from HBM, INT4 is slower, at 0.89×. The cache explains the drop from 0.89× to 0.52×, but taking it away doesn't make INT4 win.
 
-  - the `--cache-control` setting, before reading any residency claim off NCU;
-  - whether two supposedly different cache conditions give the same counters, which means the setup is wrong before it means the effect is absent;
-  - a trivially small version of the same op in the same harness, which tells me whether I am timing the floor;
-  - CUDA-graph timing for microsecond kernels, especially when comparing Triton to cuBLAS;
-  - time converted to bytes per second and compared to HBM peak, since above peak means a cache is helping and also bounds how much;
-  - a fixed shape with only the cache changed, by rotating weight copies, rather than a size sweep that changes the kernel too;
-  - the software versions, written next to every number.
+  The rest is the kernel. Reading 4.2 MB at HBM speed plus the fixed cost should take about 3.4 µs, and it takes 9.1 to 9.3 µs, 2.7× longer. The time goes to unpacking:
+
+  - every packed byte goes through a mask, shift, select and convert before a tensor core can use it
+  - the smallest tile is 16 rows, so at batch size 1, 15 of every 16 rows of tensor-core work are padding
+  - the way two 4-bit values share a byte forces two `tl.dot` calls per block
+
+  NCU agrees. Across weight sizes, cuBLAS FP16 keeps the SMs under 15% busy while DRAM use rises from 35% to 83%. The INT4 kernel keeps the SMs 33% to 79% busy with DRAM under 23%. Useful math never passes 4.6 TFLOPS, 0.5% of peak, so the SMs are busy unpacking, not multiplying.
+
+  That's a result about my kernel. Production INT4 kernels like Marlin unpack with cheaper bit tricks and report close to 4× on large layers at small batch sizes, so a better W4A16 kernel would close some of this gap. I didn't test one here.
 </Section>
 
-<Section id="two-causes" title="Two causes, not one">
-  The test that separates the causes holds the 16 MB MLA shape fixed and cycles each launch through k independent weight copies inside a CUDA graph. With one or two copies the working set fits in the effective cache. With six copies it is 96 MB and FP16 has to go to HBM every time.
+<Section id="cache" title="How much L2 actually holds">
+  NCU flushes the caches before every measured launch by default (`--cache-control all`), so a default profile can't show L2 residency at all. With `--cache-control none` in a warm loop, `torch.bmm` re-reads only 4.0 MB from DRAM per launch at the 16 MB size, so about 75% of the weight comes from L2. At 32 MB it re-reads 2.2 MB. From 40 MB up, nearly the whole weight comes from DRAM again.
 
-  | Configuration (16 MB shape, bs=1, graph-timed) | Time per BMM | Speedup vs FP16 L2-warm |
-  | ---------------------------------------------- | ------------ | ----------------------- |
-  | FP16, weights in L2 (1 copy)                   | 4.8 µs       | 1.00×                   |
-  | FP16, forced to HBM (6 copies)                 | 8.3 µs       | 0.58×                   |
-  | INT4 W4A16 (1 or 6 copies)                     | 9.1 to 9.3 µs | 0.52×                  |
+  So L2 holds about 36 MB of these weights in practice, not the 50 MB on the spec sheet, and the drop-off falls between 32 and 40 MB. Below it the weights arrive at 3.5 to 4.6 TB/s. That's above HBM's 3.35 TB/s peak, which only L2 can explain, but far below L2's headline bandwidth.
 
-  INT4 barely notices the cache state. FP16 slows by 3.5 µs when forced to HBM, which matches reloading the roughly 12 MB (75%) that L2 had been serving. Even then INT4 is still slower: 0.89× of FP16 with FP16 reading from HBM. L2 residency explains why the speedup falls from 0.89× to 0.52×, but removing it would not make this kernel win.
+  Event timing has its own trap. Launch by launch, it has a floor near 15.5 µs on this setup: a 0.5 MB bmm times the same as a 16 MB one, which hides exactly the sizes where the cache matters. Inside a CUDA graph the same FP16 kernel takes 3.5 µs at 8 MB, 7.3 µs at 32 MB and 16.6 µs at 40 MB.
 
-  The rest is the kernel itself. Reading 4.2 MB at HBM rate plus fixed cost should take about 3.4 µs, and it takes 9.1 to 9.3 µs. It is bound by dequantization instructions, not by memory or by useful math:
-
-  - every packed byte goes through a scalar mask, shift, select and convert before it can feed a tensor core;
-  - `BLOCK_M=16` tiles at M=1 pad away 15/16 of the tensor-core work;
-  - the even/odd nibble interleave costs two `tl.dot` calls per K block.
-
-  Cold-cache NCU is still fine for classifying the kernels, and it agrees. Across the size sweep the FP16 cuBLAS kernel stays below 15% SM utilization while DRAM utilization rises from 35% to 83%, and the INT4 kernel runs 33% to 79% SM utilization with DRAM under 23%. Useful compute never exceeds about 4.6 TFLOPS, 0.5% of peak, so the high SM utilization in the INT4 kernel is unpacking work, not FLOPs.
-
-  The size sweep, re-timed with CUDA graphs, tells the same story from the other side. INT4's speedup is about 0.5× at 16 MB and rises to about 0.9 to 1.0× once the weights pass the cliff at 40 MB and above. It reaches parity and never wins. The event-timed version of this sweep does not travel across software versions: at 16 MB the INT4/FP16 time ratio was 1.86× on Triton 3.5.1 and 2.75× on Triton 3.3.0, and at 128 MB 1.08× against 1.58×. The direction held and the numbers did not, because event timing at bs=1 mostly measures launch overhead, which is what changes with the stack. I only trust the graph-timed numbers.
+  An earlier event-timed version of the size sweep gave different numbers on different Triton versions, because at batch size 1 it was mostly measuring launch overhead. Everything from here on is graph-timed.
 </Section>
 
 <Section id="w8a8" title="What does win">
-  If dequantization is the in-core limit, a kernel without it should win exactly where the weights stream from HBM and lose where they sit in L2. I tested that with a W8A8 Triton kernel: per-channel INT8 weights, per-token INT8 activations from one small extra kernel, an inner loop that is only `tl.dot(int8, int8)` into INT32, and scales applied once on the final accumulator. Relative error is about 0.009, and the timings include the activation-quant kernel.
+  If unpacking is the problem, a kernel without it should win when the weights come from HBM and lose when they sit in L2. I tested that with a W8A8 Triton kernel:
 
-  | Weights     | FP16 (µs) | W8A8 (µs) | W4A16 (µs) | W8A8 speedup |
-  | ----------- | --------- | --------- | ---------- | ------------ |
-  | 8 MB        | 3.6       | 5.1       | 5.5        | 0.70×        |
-  | 16 MB (MLA) | 4.9       | 6.9       | 9.0        | 0.70×        |
-  | 32 MB       | 7.6       | 10.4      | 15.6       | 0.73×        |
-  | 48 MB       | 21.7      | 14.3      | 22.5       | 1.52×        |
-  | 64 MB       | 27.5      | 17.9      | 29.0       | 1.53×        |
-  | 96 MB       | 38.6      | 28.2      | 41.8       | 1.37×        |
-  | 128 MB      | 49.1      | 34.4      | 55.7       | 1.43×        |
+  - INT8 weights with one scale per output channel
+  - INT8 activations with one scale per token, made by one small extra kernel
+  - an inner loop that's only `tl.dot` of INT8 by INT8 into INT32
+  - the scales applied once, at the end
 
-  Graph-timed, bs=1. The flip happens between 32 and 48 MB, at the measured effective capacity rather than the nominal 50 MB, and W8A8 beats W4A16 at every size. At the 16 MB MLA shape FP16 still wins in this loop. Stacking several 16 MB layers into one decode step crosses the same line: FP16 wins through two layers (32 MB) and W8A8 wins from three (48 MB). At large batch sizes the workload turns compute-bound and cuBLAS wins again.
+  Output error against FP16 is about 0.9% relative. I didn't measure perplexity with it. The times include the extra activation kernel.
+
+  <Figure
+    src="/mla-profiling/size_sweep.webp"
+    alt="Time per BMM against weight size for FP16, W4A16 and W8A8, with the 32 to 40 MB band where L2 runs out"
+    caption="Time per BMM at batch size 1, graph-timed, as the weight size grows past what L2 holds. FP16 jumps between 32 and 48 MB. W8A8 is slower than FP16 below that band and 1.4 to 1.5× faster above it. W4A16 never wins."
+  />
+
+  Below about 36 MB FP16 wins, including at the 16 MB MLA shape, where W8A8 is 0.70×. Above it W8A8 is 1.4 to 1.5× faster than FP16, and it beats W4A16 at every size. Stacking several layers' 16 MB weights into one step crosses the same line: FP16 wins at two layers (32 MB) and W8A8 wins from three (48 MB, 1.44×). At batch size 64 and up the work turns compute-bound and cuBLAS wins again (W8A8 0.35 to 0.50×).
 </Section>
 
-<Section id="methodology" title="Checking the setup first">
-  Before the MLA work I compared FlashInfer and Triton attention on Llama-3-8B GQA, where the gap is already known, to make sure my harness reproduced it. In decode FlashInfer reached 89% of H100's HBM bandwidth and Triton 80%. In prefill FlashInfer reached 552 TFLOPS against Triton's 209. The NCU explanation is mostly about load paths: FlashInfer's Hopper kernel moves Q, K and V with TMA into shared memory, while the Triton kernel I compared issues ordinary `ld.global` loads. That is a property of that kernel, not a limit of Triton. It also makes naive L1 hit rates meaningless here, since TMA traffic bypasses L1. FlashInfer also gets more DRAM throughput from fewer active warps (183 registers per thread, 12.2% active warps against Triton's 35.4%), so occupancy was not what separated them.
+<Section id="serving" title="What this means in a real engine">
+  Every L2 result on this page comes from a loop that runs one operator on the same weights over and over. A real decode step reads each layer's 16 MB once, and the rest of the model's weights pass through L2 in between, so these weights come from HBM.
+
+  That makes the forced-HBM row the one that matters. INT4 with this kernel is 0.89× there, still slower. The stacking result says W8A8 wins once the weights can't stay in L2, so it's the one worth trying in an engine. And with decode captured in a CUDA graph, the BMMs cost much less in absolute terms than the eager numbers suggest.
 </Section>
 
-<Section id="takeaways" title="Takeaways">
-  At small batch sizes in eager mode, MLA's absorbed projection BMMs cost more than the attention kernel they feed. They are tiny, fixed-weight, launch-floor-dominated operations, and a single-level roofline badly mispredicts them.
+<Section id="setup" title="Setup and harness check">
+  One H100 80GB SXM5 with clocks not locked. SGLang commit `7ef18be`, PyTorch 2.9.1 with CUDA 12.8, FlashInfer 0.6.6, Triton 3.5.1, NCU 2025.1.1. The graph-timed cache checks were repeated on PyTorch 2.7 with Triton 3.3 and agreed. DeepSeek-V3 shapes are synthetic: the BMM dimensions, without loading the 671B model.
 
-  Weight-only INT4 with a dequantization-heavy kernel cannot win at the MLA shape. Dequantization overhead keeps the kernel at about 2.7× its memory cost, and in a warm single-operator loop L2 residency takes away what is left of the upside. Quantization starts to pay only when the working set is larger than the roughly 36 MB that L2 actually holds and the kernel skips per-element dequantization.
+  Before the MLA work I checked that my harness reproduces a known gap, FlashInfer against Triton attention on Llama-3-8B. In decode FlashInfer reached 89% of HBM bandwidth and Triton 80%. In prefill FlashInfer reached 552 TFLOPS and Triton 209. NCU points mostly at how they load data. FlashInfer's Hopper kernel moves Q, K and V into shared memory with TMA, and the Triton kernel I compared uses ordinary global loads. That's a property of that kernel, not a limit of Triton. FlashInfer also gets more DRAM throughput from fewer active warps (12.2% against Triton's 35.4%), so occupancy wasn't what separated them.
+</Section>
 
-  The bigger lesson for me was about measurement. For microsecond kernels, I now time inside CUDA graphs, collect cache-residency counters with `--cache-control none`, and test a causal story by removing the cause at a fixed shape before I believe it.
+<Section id="checks" title="What I check now">
+  For kernels that run in microseconds:
 
-  All of the L2 results on this page come from a warm loop that runs one operator on the same weights again and again. A full decode step reads each layer's 16 MB weights once, with the rest of the model's weights passing through L2 in between, so in serving these weights stream from HBM. There the comparison that applies is the forced-HBM row above, where INT4 is 0.89× of FP16, and the stacking result, where W8A8 wins.
+  - the `--cache-control` setting, before reading any cache claim off NCU
+  - whether two cache setups that should differ give the same counters, which means the setup is wrong before it means there's no effect
+  - a tiny version of the same op in the same harness, to see whether I'm timing the launch floor
+  - CUDA-graph timing, especially when comparing Triton to cuBLAS
+  - time converted to bytes per second and compared to HBM peak, since above peak means a cache is helping
+  - one fixed shape with only the cache state changed, rather than a size sweep that changes the kernel too
+  - the software versions, written next to every number
 </Section>

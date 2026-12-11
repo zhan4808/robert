@@ -5,7 +5,7 @@ subtitle: an INT8 kernel that beats cuBLAS on big weights and loses on ones that
 date: July 2026
 year: 2026
 order: -6
-kind: experiment
+kind: technical
 updated: "2026-12-10"
 ---
 
@@ -30,7 +30,7 @@ Relative error against FP16 was about 0.009 with both operands quantized. All ti
 
 ## Sweeping the weight size across L2
 
-To isolate the cache, I kept the MLA head structure at batch size 1 and scaled the latent dimension, so the weight matrix grew from 8 MiB to 128 MiB. The full table is on the [project page](/projects/mla-profiling#w8a8). FP16 grows slowly up to 32 MiB, then nearly triples between 32 and 48 MiB as it falls out of L2 and starts streaming from HBM. W8A8 grows smoothly through the same range, because at INT8 those matrices are half the size and its cost is roughly proportional to the bytes it reads.
+To isolate the cache, I kept the MLA head structure at batch size 1 and scaled the latent dimension, so the weight matrix grew from 8 MiB to 128 MiB. The full sweep is on the [project page](/projects/mla-profiling#w8a8). FP16 grows slowly up to 32 MiB, then nearly triples between 32 and 48 MiB as it falls out of L2 and starts streaming from HBM. W8A8 grows smoothly through the same range, because at INT8 those matrices are half the size and its cost is roughly proportional to the bytes it reads.
 
 <Diagram name="l2-flip" caption="W8A8 against FP16 at batch 1 as the weight matrix grows. The sign flips between 32 and 48 MiB, right where H100's effective L2 runs out. Warm single-operator loop, graph-timed. Data from the project page." />
 

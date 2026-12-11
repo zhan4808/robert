@@ -364,45 +364,15 @@
         "height": 1000,
         "blurDataURL": "data:image/webp;base64,UklGRnoAAABXRUJQVlA4IG4AAABwAgCdASoKAAoAAoBCJYgCdAYuvqcxLoJqrSQgAP7qWqJyaWx2vWgiYMtK2D6zF+C/I0wKr30I+x7c75ybiBO6N+FBpSyqlN59/MdPz2UooqGhx2j8N2X9oYi09WM40IEI+NyDvVv8qG/Y0MDwAA=="
     },
-    "/mla-profiling/decode_bw.webp": {
-        "width": 1436,
-        "height": 768,
-        "blurDataURL": "data:image/webp;base64,UklGRi4AAABXRUJQVlA4ICIAAACwAQCdASoKAAUAAoBCJaQAAud8TsAAAP78Mph2+0WQAAAA"
+    "/mla-profiling/size_sweep.webp": {
+        "width": 1352,
+        "height": 970,
+        "blurDataURL": "data:image/webp;base64,UklGRjIAAABXRUJQVlA4ICYAAACwAQCdASoKAAcAAoBCJaQAAu18O2vAAP77q5cQxbKeqBYKbYAAAA=="
     },
-    "/mla-profiling/e2e.webp": {
-        "width": 1368,
-        "height": 688,
-        "blurDataURL": "data:image/webp;base64,UklGRjAAAABXRUJQVlA4ICQAAACwAQCdASoKAAUAAoBCJaQAAvrZFlFgAP77PegkPqPNuzAAAAA="
-    },
-    "/mla-profiling/l2barrier.webp": {
-        "width": 1400,
-        "height": 860,
-        "blurDataURL": "data:image/webp;base64,UklGRjQAAABXRUJQVlA4ICgAAADQAQCdASoKAAYAAoBCJaQAAxeeWVA2AAD++zlRz273lTZBgjNAAAAA"
-    },
-    "/mla-profiling/l2sweep.webp": {
-        "width": 1392,
-        "height": 832,
-        "blurDataURL": "data:image/webp;base64,UklGRi4AAABXRUJQVlA4ICIAAAAwAQCdASoKAAYAAoBCJaQAA3AA/viw36Dkwo8OqB8qQAAA"
-    },
-    "/mla-profiling/ppl.webp": {
-        "width": 1390,
-        "height": 759,
-        "blurDataURL": "data:image/webp;base64,UklGRkIAAABXRUJQVlA4IDYAAADwAQCdASoKAAUAAoBCJZQC7AEPhwQ2ZAAA/vuwXIGYaJlxk56/86SU91E9AeQA5kNXiVX4AAA="
-    },
-    "/mla-profiling/prefill_tflops.webp": {
-        "width": 1427,
-        "height": 909,
-        "blurDataURL": "data:image/webp;base64,UklGRjIAAABXRUJQVlA4ICYAAACQAQCdASoKAAYAAoBCJaQAAudZtgAA/vwYECWFxsh/pdQCz4oAAA=="
-    },
-    "/mla-profiling/recon_overhead.webp": {
-        "width": 1407,
-        "height": 868,
-        "blurDataURL": "data:image/webp;base64,UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoKAAYAAoBCJZwAAxf/E6XUwAD++7bBkAURmF+lAmODHjkoLiAAAA=="
-    },
-    "/mla-profiling/roofline.webp": {
-        "width": 1334,
-        "height": 823,
-        "blurDataURL": "data:image/webp;base64,UklGRjAAAABXRUJQVlA4ICQAAADQAQCdASoKAAYAAoBCJaQAAu1/Ve9sAAD+/BPwHQBm3zoAAAA="
+    "/mla-profiling/time_split.webp": {
+        "width": 1411,
+        "height": 861,
+        "blurDataURL": "data:image/webp;base64,UklGRjIAAABXRUJQVlA4ICYAAACwAQCdASoKAAYAAoBCJaQAAxf8BwAAAP77q7bpA+9ei19JPtAAAA=="
     },
     "/murmure3.gif": {
         "width": 2000,

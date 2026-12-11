@@ -1,7 +1,7 @@
 ---
 title: "Reading a Multi-GPU vLLM Run Without Fooling Yourself"
 shortTitle: "Reading a vLLM run"
-subtitle: "what a step sends, what caps your batch, and what cost us GPU time"
+subtitle: "what a step sends, why throughput goes flat, and what cost us GPU time"
 date: November 15, 2026
 year: 2026
 order: -1
@@ -12,7 +12,8 @@ part: 4
 
 <Note title="summary">
 - One serving run sweeps all-reduce sizes from kilobytes (decode) to tens of megabytes (prefill), so no single microbenchmark point stands in for it.
-- KV-cache capacity usually caps the running batch. Past that cap you are benchmarking the queue.
+- A fixed-count benchmark has a ramp, a plateau and a drain. Only the plateau is steady state, and a whole-run average mixes all three.
+- When throughput stops rising with concurrency, first check whether the running batch is smaller than what you sent. If it is, a cap binds (KV cache, `max_num_seqs`, or the client). If it isn't, the step itself is the limit.
 - Most mistakes produce a plausible wrong number: eager-mode profiles, prefix caching, inherited file limits, power caps. The checklist at the end catches them.
 </Note>
 
@@ -26,9 +27,27 @@ In a decode step, the tokens in the step are just the running requests, so each 
 
 That's why no single microbenchmark point can stand in for a serving run. One session sweeps from kilobytes to tens of megabytes, and the best NCCL setting changes along the way, as [part 2](/blog/nccl-defaults-off-nvlink) showed.
 
-## What caps the batch
+## What a run looks like over time
 
-At high concurrency, the number of requests actually running is often far below the number you sent. The usual cause is KV-cache capacity, not compute and not the scheduler. Every running request holds cache for all of its tokens, input and output, so the arithmetic is simple (without prefix sharing, with block rounding ignored):
+A benchmark that sends a fixed number of prompts at a fixed concurrency goes through three phases, and they look nothing alike from the GPU's side. vLLM's scheduler has two queues, waiting and running, and every step packs one flat batch of tokens from the running requests, up to the token budget. Prefill and decode aren't separate queues. A request is "in prefill" while it still owes prompt tokens and "in decode" once it owes one token per step.
+
+<Diagram name="run-phases" caption="Tokens per step and running requests across one run of 512 requests, each 3,584 tokens in and 512 out, under vLLM's default 8,192-token budget. A simple model, not a measurement: real ramps are noisier and real drains have a tail." />
+
+- **Ramp.** Requests are admitted as fast as the token budget allows. Every step is full: mostly prefill chunks, plus one decode token for each request that has already finished its prompt. With 3,584-token prompts and an 8,192-token budget, that's about two new requests per step, so the ramp lasts about 512 × 3,584 / 8,192 ≈ 224 steps. These steps are big, the all-reduces are budget-sized (64 MiB at hidden size 4096), and they're often too large for the captured CUDA graphs, so they run piecewise or eager.
+- **Plateau.** Everything is admitted and nothing has finished. Every step is decode only, one token per running request, so each step is 512 tokens and the all-reduces are small and latency-bound. This is the only phase that matches the steady state a throughput number implies.
+- **Drain.** Requests finish in roughly the order they arrived, so the batch shrinks step by step and throughput falls with it.
+
+The plateau starts when the ramp ends and lasts until the first request finishes, so its length is about the output length minus the ramp. With short outputs or long prompts it can vanish entirely, and the whole run is ramp and drain. A tokens-per-second number averaged over such a run says more about the run's length than about the server. Quote throughput from the plateau, or make the run long enough that the plateau dominates.
+
+## Why throughput goes flat
+
+When you sweep concurrency, throughput rises and then stops rising. There are only a handful of reasons, and one question separates them:
+
+<Diagram name="why-flat" caption="The first question to ask of a flat curve. Running requests come from vllm:num_requests_running on the /metrics endpoint." />
+
+**Is the running batch smaller than the concurrency you sent?** If it is, something is capping the batch, and past that cap extra concurrency just waits in the queue (`vllm:num_requests_waiting` grows). There are three usual caps.
+
+*KV-cache capacity.* This is the most common one, and it isn't compute or the scheduler. Every running request holds cache for all of its tokens, input and output, so the arithmetic is simple (without prefix sharing, with block rounding ignored):
 
 $$
 \text{max running requests} \approx \frac{\text{KV pool tokens}}{\text{tokens per request (input + output)}}
@@ -39,6 +58,22 @@ vLLM prints the KV pool size at startup, and in our runs this estimate matched t
 <Diagram name="kv-cap" caption="What the KV-cache cap does to a sweep. Past it, extra concurrency waits in a queue: throughput stays flat and latency climbs. Illustrative." />
 
 Two things follow. Past the cap, more concurrency means more queueing, not more throughput, so if you're benchmarking beyond it you're measuring the queue. And a layout that grows the pool can win at high load even if each step is slower: two independent replicas each get their own pool, and for MLA models pipeline parallelism grows the pool while tensor parallelism doesn't ([part 3](/blog/pcie-vs-ethernet-scale-up)).
+
+If the cache fills mid-generation, vLLM preempts the most recently admitted request, frees its cache, and recomputes it later. That shows up as wasted prefill and latency spikes rather than as a cap, so watch `vllm:kv_cache_usage_perc` near 1 and the preemption counter going up.
+
+*`max_num_seqs`.* The scheduler never runs more requests than this, whatever the cache allows. Its default depends on the vLLM version and the GPU, so read it from the startup log rather than trusting a table. The tell is a running count pinned at exactly that number.
+
+*The token budget, indirectly.* `max_num_batched_tokens` has to be at least `max_num_seqs`, since every running request needs at least one token per step. It also costs cache: at startup vLLM sizes activation memory for a full budget-sized step, and the KV pool gets what's left. A bigger budget means faster prefill and bigger all-reduces, but a smaller pool and so a lower KV cap.
+
+*The client.* If the benchmark can't keep that many requests outstanding, the server never sees them. Open-file limits, failed requests and a saturated client CPU all look like a server plateau (more on those below). In one of our sweeps the plateau sat at exactly 512 because 512 was the client's concurrency, not any server limit.
+
+**If the running batch matches what you sent and throughput is still flat, the step itself is the limit.** Three things stretch it.
+
+*The GPU is saturated.* At small batches a decode step mostly reads the weights once, so adding requests is nearly free and throughput climbs. As the batch grows, attention's KV reads and then the matmuls take over, step time grows in proportion to the batch, and tokens per second stop climbing. That's the real ceiling, and it's the one you want to be measuring.
+
+*Prefill is riding along.* Under steady arrivals, new prompts are chunked into the same steps as running decodes. Each mixed step is longer, so every running request's inter-token latency rises, and decode throughput flattens before any cap binds. That's the traffic prefill/decode disaggregation exists to separate.
+
+*Communication or graph fallbacks.* All-reduce size grows with the batch, and at certain sizes NCCL switches protocol and pays a bigger fixed cost per call ([part 2](/blog/nccl-defaults-off-nvlink)). Decode batches bigger than the largest captured CUDA graph also fall back to piecewise or eager execution. Both show up as a step-time jump at a specific batch size rather than a smooth bend, so plot step time against batch size, not just throughput against concurrency.
 
 ## What cost us GPU time
 
@@ -78,7 +113,9 @@ Clocks and power caps move results; one power cap throttled prefill far more tha
 
 - Graph mode, with the profiler off for the throughput number
 - Zero failed requests, and completed equals prompts sent
-- Running requests checked against the KV-cap estimate
+- Throughput quoted from the plateau, not averaged over ramp and drain
+- Running requests checked against the concurrency sent, and the binding cap named (KV, `max_num_seqs`, or the client)
+- Step time plotted against batch size, to catch protocol switches and graph fallbacks
 - Prefix caching off for synthetic prompts
 - Clock and power state recorded
 - NCCL's algorithm and protocol picks logged (`NCCL_DEBUG_SUBSYS=TUNING`)

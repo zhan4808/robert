@@ -125,7 +125,7 @@ export function siteCard(): Promise<ImageResponse> {
         label: SITE_HOST,
         title: SITE_NAME,
         line: SITE_TAGLINE,
-        footer: ["electrical engineering @ purdue", "previously astera labs, cto office"],
+        footer: ["electrical engineering @ purdue", "previously astera labs"],
     });
 }
 

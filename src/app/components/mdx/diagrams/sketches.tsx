@@ -913,3 +913,50 @@ export function ServingFlow() {
         </Canvas>
     );
 }
+
+export function WhyFlat() {
+    const s = new Sketch("whyflat");
+    s.box(200, 6, 320, 34, ["throughput stopped rising with concurrency"], { tone: "ink", size: 11.5 });
+    s.arrow(360, 40, 360, 58, { tone: "muted" });
+    s.box(170, 58, 380, 34, ["running requests below the concurrency you sent?"], {
+        tone: "ink",
+        size: 11,
+    });
+    s.route(
+        [
+            [250, 92],
+            [250, 110],
+            [180, 110],
+            [180, 126],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(206, 106, "yes: a cap binds", { size: 10.5, tone: "muted" });
+    s.route(
+        [
+            [470, 92],
+            [470, 110],
+            [540, 110],
+            [540, 126],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(484, 106, "no: the step is the limit", { size: 10.5, tone: "muted" });
+    const caps: [string[], string][] = [
+        [["KV cache full", "preemptions rising, cache usage near 100%"], "purple"],
+        [["max_num_seqs", "running pinned at exactly that number"], "orange"],
+        [["the client", "failed requests, file limits, client CPU"], "muted"],
+    ];
+    caps.forEach(([lines, t], i) => s.box(12, 126 + i * 56, 336, 46, lines, { tone: t as Tone, size: 10.5 }));
+    const steps: [string[], string][] = [
+        [["compute or memory saturated", "step time grows in proportion to batch"], "blue"],
+        [["prefill in the decode steps", "mixed steps stretch every running decode"], "purple"],
+        [["communication or graph fallbacks", "step-time jumps at protocol or capture sizes"], "orange"],
+    ];
+    steps.forEach(([lines, t], i) => s.box(372, 126 + i * 56, 336, 46, lines, { tone: t as Tone, size: 10.5 }));
+    return (
+        <Canvas w={W} h={300} title="Diagnosing a flat throughput curve in vLLM">
+            {s.els}
+        </Canvas>
+    );
+}

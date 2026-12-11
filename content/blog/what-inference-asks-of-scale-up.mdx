@@ -1,0 +1,144 @@
+---
+title: "Inference Asks Three Different Things of a Scale-Up Network"
+shortTitle: What inference asks of scale-up
+subtitle: "decode latency is a software problem, expert parallelism pays for big domains, and KV cache isn't scale-up traffic"
+date: December 2026
+year: 2026
+order: -7
+kind: technical
+---
+
+<Note title="summary">
+- Small decode all-reduces are set by synchronization and software. Switch, FEC and wire add a few hundred nanoseconds to collectives that take 2 to 70 µs.
+- Mixture-of-experts expert parallelism is the workload that pays for 72-GPU domains, and mostly in the interactive band: about 4x per GPU at 125 tokens/s per user, near parity at the extremes.
+- KV-cache transfer and offload ride scale-out RDMA, PCIe and storage. The network question there is isolation, not scale-up bandwidth.
+- Copper keeps single-hop GPU domains inside one rack through at least 2027. What the open fabrics are missing is published small-message performance, not spec sheets.
+</Note>
+
+The argument about scale-up networks mostly happens in two units: nanoseconds per switch hop and terabytes per second per GPU. Broadcom says 250 ns per hop. UALink targets a round trip under a microsecond. NVLink 6 doubled to 3.6 TB/s per GPU. Those numbers are real, but I don't think they're the ones that decide inference.
+
+I spent the fall measuring LLM inference on GPUs without NVLink ([a four-part series](/blog/tp-without-nvlink)), and since then I've read most of what was published this year on how inference uses the fabric. My conclusion is that inference asks three different things of a scale-up network, and they pull in different directions. Small decode collectives want low fixed latency, and almost none of it is in the wire. Mixture-of-experts serving wants a big single-hop domain, and it's the one workload that pays for one. KV-cache movement barely touches scale-up at all.
+
+A disclosure before the details: I interned at Astera Labs until November 2026, and Astera sells PCIe and scale-up switching. Everything here comes from public sources or from measurements I've already published with permission, and the views are mine.
+
+## Three workloads, three different asks
+
+| Workload | What moves | What limits it | What it needs from the fabric |
+|---|---|---|---|
+| Tensor-parallel all-reduce, decode | 128 KB to 1 MB, two per layer | barriers, flags, kernel launches | load/store access, multicast, staying in one domain |
+| MoE dispatch and combine, decode | about 56 KB out and 112 KB back per token per layer (DeepSeek-V3) | fixed per-message cost and the busiest receiver | single-hop radix at least as wide as expert parallelism, full bisection |
+| KV transfer, prefill to decode | hundreds of MB to tens of GB per request | burst bandwidth and tail latency | NIC bandwidth, traffic classes |
+| KV offload and reload | GBs per session | PCIe uplinks and storage | headroom and isolation |
+
+The rest of this post goes row by row, then looks at what that means for the fabrics themselves.
+
+## Decode collectives: the wire is the cheap part
+
+A decode all-reduce carries one activation vector per sequence, so it's small. Llama 3.1 70B at batch 8 sends 128 KB per call, and the decode range people study is 128 KB to 1 MB ([NVRAR, arXiv 2511.09557](https://arxiv.org/pdf/2511.09557v3)). With two per layer, an 80-layer model runs about 160 of them per token, so every microsecond per collective costs about 0.16 ms per token.
+
+Here's what each layer of that path costs, from public numbers:
+
+<Diagram name="latency-ladder" caption="Public latency figures on one log scale. Switch vendors compete on the blue rungs, and inference latency is decided on the orange ones. Sources are linked in the text. Vendor figures are claims." />
+
+The hardware rungs are tiny. Broadcom claims 250 ns per hop for [Tomahawk Ultra](https://investors.broadcom.com/news-releases/news-release-details/broadcom-ships-tomahawk-ultra-reimagining-ethernet-switch-hpc) and 90 ns for its [PCIe Gen6 switch](https://docs.broadcom.com/doc/PEX90000-PB). FEC at 200G per lane adds about [55 ns per hop](https://www.signalintegrityjournal.com/articles/3405-200-gbps-ethernet-forward-error-correction-fec-analysis). NVIDIA doesn't publish an NVSwitch hop latency, but a July paper measured a one-way remote store on GB200, links, switch and remote memory included, at 0.79 µs ([arXiv 2607.16100](https://arxiv.org/pdf/2607.16100)). The same paper puts the speed-of-light bound for a small all-reduce on GB200 at 1.4 µs, then measures NCCL's ring at 11 µs and a new low-latency kernel at 2.37 µs on four GPUs.
+
+Nearly everything between 1.4 and 11 µs is synchronization. One NCCL barrier costs more than a microsecond on GB200. On B300 a cross-GPU barrier takes 4.33 µs, longer than a whole 1 KB all-reduce done without one (3.33 µs), and an empty kernel launch costs half a microsecond ([flash-comm, arXiv 2611.06634](https://arxiv.org/pdf/2611.06634)). Across nodes, a minimal GPU-initiated RDMA write with completion takes about 4 µs, while library paths take 10 to 22 µs round trip ([arXiv 2610.01380](https://arxiv.org/pdf/2610.01380)). Put those together and the wire, switch and FEC come to roughly 15 to 40% of a well-optimized small all-reduce, and under 10% of a NCCL ring one.
+
+A 250 ns switch doesn't decide whether a collective takes 2.4 µs or 11 µs. The software does. That matches what I saw off NVLink. On PCIe boxes joined by Ethernet, most of the fixed cost of crossing between boxes sat in NCCL's proxy thread and the host side of the NIC, not on the wire ([part 1](/blog/tp-without-nvlink)), and the single biggest win was a three-line rules file that fixed NCCL's protocol choice ([part 2](/blog/nccl-defaults-off-nvlink)).
+
+So a decode collective doesn't need bandwidth from the fabric. It needs three other things:
+
+- **Load/store access to peer memory.** Every fast kernel above writes straight into its peers and polls a flag. A memory-semantic fabric does that natively. A queue-pair RDMA fabric charges microseconds for it.
+- **Multicast and in-switch reduction.** NVLink SHARP (NVLS) cuts a 64 KiB all-reduce on B200 from 24 µs to 8.8 µs ([arXiv 2606.05951](https://arxiv.org/pdf/2606.05951)). It doesn't remove the barrier floor, but it keeps latency flat as the group grows.
+- **One domain.** Once tensor parallelism crosses an RDMA hop, NCCL all-reduces cost about 30 to 70 µs. That's why a better all-reduce still buys 1.3 to 1.9x end to end for tensor parallelism across nodes ([NVRAR, CAIS '26](https://pssg.cs.umd.edu/assets/papers/2026-05-yalis-nvrar-cais.pdf)), but only 7 to 13% in inter-token latency inside one GB200 domain ([arXiv 2607.16100](https://arxiv.org/pdf/2607.16100)).
+
+Tensor parallelism is also shrinking. For MLA models like DeepSeek and Kimi, [vLLM](https://vllm.ai/blog/2025-12-17-large-scale-serving) and [SGLang](https://sgl-project.github.io/_sources/advanced_features/dp_dpa_smg_guide.md) now recommend data-parallel attention with wide expert parallelism, because tensor parallelism duplicates the compressed KV cache. It stays the default for dense GQA models and for single-user latency paths, and a 4- or 8-GPU group already gets what it needs from any shipping NVLink system. Decode tensor parallelism doesn't push the fabric debate.
+
+## Expert parallelism is what pays for a big domain
+
+Mixture-of-experts serving is different. Each token sends its hidden vector to each of its top-k experts and gets k results back. For DeepSeek-V3 that's about 56 KB out in FP8 and 112 KB back in BF16 per token per MoE layer. In raw bytes that isn't heavier than tensor parallelism. The difference is the shape. It's a sparse, skewed all-to-all that finishes only when the busiest receiver does, it can't use in-switch reduction, and operators push it to 32 to 320 GPUs to spread out expert-weight reads. In vLLM, widening DeepSeek-V4.1-Flash decode from 4 to 32 GPUs cut MoE time per step from 13.4 to 6.0 ms ([vLLM, Oct 2026](https://vllm.ai/blog/2026-10-23-deepseek-v41-flash-pd-wide-ep)).
+
+Once expert parallelism is wider than the scale-up domain, the math is simple. With roughly uniform routing, about (N − S)/N of each GPU's expert traffic leaves a domain of S GPUs when expert parallelism spans N. Spread across 64 GPUs on 8-GPU nodes, 87.5% of those bytes go through the NIC. Inside one NVL72, none do. And the step at the domain edge is steep: 900 GB/s of NVLink 5 against about 50 GB/s for a 400G NIC.
+
+The latency data shows the same cliff. Inside a GB200 NVL72, the best published one-token dispatch-and-combine round trip is 17.5 µs at 8-way expert parallelism and 17.8 µs at 64-way ([arXiv 2611.13188](https://arxiv.org/abs/2611.13188)). It's flat. Over RDMA, DeepEP's dispatch at 128 tokens per GPU goes from 77 µs at 8-way to 194 µs at 256-way, and throughput settles near one NIC's rate ([DeepEP](https://github.com/deepseek-ai/DeepEP/blob/v1.2.1/README.md)).
+
+The cleanest cost data is SemiAnalysis's comparison of GB200 NVL72 and B200 HGX serving DeepSeek-R1 ([InferenceX, May 2026](https://inferencex.semianalysis.com/blog/gb200-nvl72-vs-b200-disagg-deepseek-r1-fp4-dynamo-trt)):
+
+| Tokens/s per user | GB200 NVL72 vs B200 HGX, per GPU |
+|---|---|
+| 25 | 1.15x |
+| 100 | 2.23x |
+| 125 | 4.39x |
+| 150 | 3.30x |
+| 250 | 0.97x |
+
+That table is the whole case for big domains, and it's narrower than the marketing. The 72-GPU domain wins by 2 to 4x in the interactive band, where wide expert parallelism has to finish inside a tight decode step. At bulk throughput and at extreme per-user speed it's roughly a wash. The comparison also bundles recipe differences, and nobody has published a test that varies only domain size on identical hardware.
+
+Two more things tie expert parallelism to the domain:
+
+- **Radix and topology.** Expert parallelism wants a single hop whose radix is at least the expert-parallel width, with full bisection. Google rebuilt TPU 8i's interconnect from a torus into a lower-hop "Boardfly" layout and claims up to 50% lower all-to-all latency for MoE ([Google Cloud, Apr 2026](https://cloud.google.com/blog/products/compute/tpu-8t-and-tpu-8i-technical-deep-dive)). That redesign concedes that torus diameter hurts inference all-to-all.
+- **Load imbalance turns into network hot spots.** Without balancing, TensorRT-LLM measured the busiest of 32 GPUs receiving about 2.56x the mean load on DeepSeek-R1 ([TensorRT-LLM](https://nvidia.github.io/TensorRT-LLM/latest/blogs/tech_blog/blog04_Scaling_Expert_Parallelism_in_TensorRT-LLM.html)). Balancers fix most of that, and the 2026 ones keep expert-weight copies inside the NVLink domain, because rebalancing is traffic too.
+
+Models are adapting to domains as well. DeepSeek-V3 sends each token to experts on at most four nodes so most of the traffic stays on NVLink ([Insights into DeepSeek-V3, ISCA '25](https://arxiv.org/abs/2505.09343)). Kimi K2 and DeepSeek-V4 dropped that group-limited routing, which fits bigger domains, though neither team says that's why. DeepSeek-V4 also gives hardware designers a balance rule: each GB/s of interconnect can hide about 6.1 TFLOP/s of expert compute ([DeepSeek-V4](https://arxiv.org/abs/2606.19348)). At 5 PFLOP/s of expert compute per GPU that's about 820 GB/s, which is NVLink-class bandwidth, not NIC-class.
+
+If you want to know what a scale-up fabric is for in inference, this is it: interactive MoE serving at 64 ranks and up.
+
+## KV cache isn't scale-up traffic
+
+Disaggregated serving moves KV cache from prefill GPUs to decode GPUs, and in production that rides scale-out RDMA. NVIDIA's Dynamo went to production in March with NIXL over UCX, and its own docs note that NVLink "can't link Kubernetes pods" ([Dynamo docs](https://docs.nvidia.com/dynamo/zh-CN/knowledge-base/kubernetes/kubernetes-operator/disagg-communication)). Even NVIDIA's prefill chip, Rubin CPX, has no NVLink. It talks over PCIe Gen6 and ConnectX-9 NICs ([SemiAnalysis, Sep 2025](https://newsletter.semianalysis.com/p/another-giant-leap-the-rubin-cpx-specialized-accelerator-rack)).
+
+The average load is light. SGLang's prefill nodes produce about 50 to 58 thousand tokens per second, which at DeepSeek's FP8 KV size is about 2 GB/s, roughly 1% of a node with eight 400G NICs (my arithmetic on [LMSYS's numbers](https://lmsys.org/blog/2025-05-05-large-scale-ep/)). What matters is bursts and tail latency. A 128K-token request on a dense 70B model is 40 GB of KV, which Mooncake moved at 87 GB/s over four 200G RoCE links and 190 GB/s over eight 400G ones ([Mooncake, IETF 126](https://datatracker.ietf.org/meeting/126/materials/slides-126-iccrg-mooncake-disaggregated-architecture-for-llm-inference-00.pdf)).
+
+The bigger KV story is offload, and it's moving the opposite way from per-token size. KV per token is falling fast: about 70 KB for DeepSeek-V3's MLA against 328 to 516 KB for large GQA models in BF16, and DeepSeek-V4 needs about 8.7x less than a V3.2-style stack ([vLLM, Apr 2026](https://vllm.ai/blog/2026-04-24-deepseek-v4)). But tokens per session are rising faster. In a University of Washington study of coding-agent sessions, 95.7% of input tokens hit the prefix cache, on prefixes of 32K to 256K tokens with idle gaps averaging 47 minutes ([TraceLab](https://syfi.cs.washington.edu/blog/2026-06-25-tracelab/)). GitHub Copilot's production trace shows 90% cache hits within a turn but 55% across turns ([Microsoft Research](https://www.microsoft.com/en-us/research/publication/agentic-coding-in-the-wild-characterizing-github-copilot-at-production-scale/)). Every new turn means reloading from DRAM, local NVMe or network flash, and NVIDIA turned that last tier into a product category this year with [CMX](https://developer.nvidia.com/blog/introducing-nvidia-bluefield-4-powered-inference-context-memory-storage-platform-for-the-next-frontier-of-ai). Red Hat measured up to 5.8x throughput from offload for a 253B model on H100s, and even a network filesystem at about 200 MB/s beat recomputing past roughly 2K tokens ([Red Hat](https://developers.redhat.com/articles/2026/11/02/benchmarking-tiered-kv-cache-offloading-h100-gpus-openshift-ai-3-5)).
+
+So the network question for KV is isolation, and the biggest designs disagree. DeepSeek says host-to-GPU KV loads can saturate PCIe and collide with expert-parallel traffic, and it runs storage on a separate RoCE plane ([ISCA '25](https://arxiv.org/html/2505.09343v2)). Huawei's CloudMatrix keeps KV off its scale-up plane too ([arXiv 2506.12708](https://arxiv.org/abs/2506.12708)). NVIDIA's CMX does the opposite and puts KV storage on the same fabric that carries training and inference. I'd bet on separation, or at least strict traffic classes, but nobody has published how much KV bursts inflate expert-parallel tail latency on a shared NIC. That measurement would settle it.
+
+## What this means for the fabric fight
+
+Here's where things stood on December 10, 2026:
+
+| Fabric | Semantics | Largest shipping domain | Status |
+|---|---|---|---|
+| NVLink 5 and 6 | load/store | 72 GPUs, one hop | volume (NVLink 6 since H2 2026) |
+| UALink, native | load/store | spec maximum 1,024 | spec only, no native switch shipping |
+| AMD Helios, UALink over Ethernet | UALink transactions on Ethernet | 72 | initial shipments from end of Q3 2026 |
+| Ethernet scale-up (ESUN, SUE, UEC 1.1) | varies | 16 (Meta) to 6,144 (Maia 200, two tiers) | volume began in 3Q26, mostly custom accelerators |
+| PCIe 6 switch fabrics | load/store | no named deployment | sampling |
+| Google ICI, AWS NeuronLink | proprietary | 9,216 TPU chips, 144 Trainium3 | shipping, not sold separately |
+
+Sources: [NVIDIA](https://developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/), [UALink 1.0](https://ualinkconsortium.org/wp-content/uploads/2025/04/UALink-1.0-White_Paper_v3.pdf), [AMD](https://www.amd.com/en/blogs/2026/amd-helios-resilient-scale-up-networking-for-ai.html), [Meta](https://engineering.fb.com/2026/10/12/open-source/ocp-summit-2026-powering-ai-with-open-innovations-in-scale-up-scale-out-and-scale-across-networks/), [Microsoft](https://blogs.microsoft.com/blog/2026/01/26/maia-200-the-ai-accelerator-built-for-inference/), [Dell'Oro](https://www.delloro.com/newsroom/ai-back-end-ethernet-sales-3q-2026/), [Google Cloud](https://cloud.google.com/blog/products/compute/inside-the-ironwood-tpu-codesigned-ai-stack), [AWS](https://aws.amazon.com/ec2/instance-types/trn3/). The domain sizes aren't like for like: torus and multi-tier domains trade hops and bisection for size, while NVLink and Helios are single-hop.
+
+The pattern in who picked what is that whoever designs the accelerator picks the fabric. Meta and Microsoft went with Ethernet for their own chips, OpenAI's Broadcom-built accelerator is Ethernet too, AWS is moving Trainium4 onto NVLink Fusion, and Google stays on its own interconnect. Those choices follow silicon roadmaps and supply, not nanoseconds.
+
+What I'd push every camp on is the measurement that matters for inference, which isn't on any spec sheet: small-message all-reduce and 1-to-128-token all-to-all latency at 64 or more ranks, along with the software that achieves it. NVIDIA has that published for NVLink, mostly in papers built on its stack. As far as I can find, nobody has published it for Helios, Tomahawk Ultra with SUE, Meta's RoCE scale-up, or a PCIe 6 fabric. Until someone does, "under 400 ns per hop" says nothing about whether MoE decode takes 17 µs or 50 µs.
+
+The incumbent's lead is in software as much as silicon. Since mid-2025, NCCL has rebuilt its small-message path around symmetric memory, a device-side API with load/store and multicast, GPU-initiated networking, and an experimental low-latency all-to-all ([NCCL 2.32 release notes](https://docs.nvidia.com/deeplearning/nccl/archives/nccl_2326/pdf/NCCL-Release-Notes.pdf)), and DeepEP V2 now runs on NCCL's GPU-initiated backend ([DeepEP](https://github.com/deepseek-ai/DeepEP)). An open fabric with a faster switch still has to match that stack before it matches NVLink's measured results.
+
+## Physics keeps the domain in one rack
+
+At 200G per lane, passive copper reaches about 2 to 2.5 m. NVIDIA's networking lead put it plainly: "If I can use copper, I'm going to use copper everywhere" ([HPCwire, Apr 2026](https://www.hpcwire.com/2026/04/20/inside-nvidias-silicon-photonics-roadmap/)). The NVL72 spine is more than 5,000 copper cables, and NVIDIA said optics would have added about 20 kW to a 120 kW rack ([The Register](https://www.theregister.com/2024/03/21/nvidia_dgx_gb200_nvk72)). Vera Rubin doubled the rack's NVLink bandwidth to 260 TB/s on a passive copper backplane, while rack power went to about 230 kW, all liquid-cooled. The bandwidth doubled and the reach didn't move.
+
+Every step past the rack costs power. Active copper reaches about 2.5 m, active electrical cables 7 to 9 m, and optics everything beyond that, at roughly 23 to 25 W for a retimed 200G-per-lane pluggable and about 10 W targeted for linear optics ([Semtech, Aug 2026](https://blog.semtech.com/200g-lpo-power-reach-and-loss-real-numbers)). Co-packaged optics already ship in scale-out switches. For NVLink, NVIDIA's March roadmap makes Feynman, in 2028, the first generation with co-packaged optics on the NVLink switch ([Tom's Hardware, Mar 2026](https://www.tomshardware.com/pc-components/gpus/nvidia-updates-data-center-roadmap-with-rosa-cpu-and-stacked-feynman-gpus-optical-nvlink-groq-lpus-with-nvfp4-and-nvlink-also-on-deck)), and in July Tom's Hardware, citing SemiAnalysis, reported that the 144-GPU Kyber rack had slipped to 2028 ([Tom's Hardware, Jul 2026](https://www.tomshardware.com/pc-components/gpus/nvidias-kyber-rack-for-rubin-ultra-slips-to-2028)). NVIDIA says its roadmap hasn't changed. Every optical hop also adds FEC latency and new ways to fail, and one flapping link can stall a domain-wide collective. That's why link-layer retry shows up in UALink, ESUN and Ultra Ethernet alike.
+
+So for single-hop GPU domains you can plan inference capacity around through 2027, the rack is the domain. The fleets that already span racks, like Google's TPU pods and Microsoft's Maia, do it with optics and more hops, and accept the latency. Spec ceilings of 1,024 accelerators and 576-GPU roadmaps are real, but they're about 2028 and later.
+
+## Scale-out and scale-across
+
+Scale-out is where inference's overflow lands: expert parallelism wider than a domain, KV transfer, context-memory storage, and NVIDIA's own attention-FFN split, which joins LPU racks to GPUs over Spectrum-X Ethernet ([SemiAnalysis, Mar 2026](https://newsletter.semianalysis.com/p/nvidia-the-inference-kingdom-expands)). Ethernet holds about two-thirds of AI back-end switch sales, and its lead kept growing through 3Q26 ([Dell'Oro](https://www.delloro.com/newsroom/ethernet-extends-lead-in-ai-scale-out-networks-despite-strong-infiniband-rebound/)). Scale-out is also picking up scale-up features. Ultra Ethernet 1.1, released in October, adds a short-reach local profile, credit-based flow control, compact headers and in-network collectives ([Network World](https://www.networkworld.com/article/4235340/ultra-ethernet-1-1-extends-the-specification-to-scale-up-networks-and-adds-programmable-congestion-control.html)). The line between the two is narrowing to memory semantics and microsecond software paths.
+
+Scale-across is a training and power-siting tool. NVIDIA's Spectrum-XGS, Broadcom's Jericho4 and Cisco's 8223 target tens to a thousand kilometers, and Microsoft's and Meta's deployments are framed around training ([Meta](https://engineering.fb.com/2026/10/12/open-source/ocp-summit-2026-powering-ai-with-open-innovations-in-scale-up-scale-out-and-scale-across-networks/), [Microsoft](https://blogs.microsoft.com/blog/2025/11/12/infinite-scale-the-architecture-behind-the-azure-ai-superfactory/)). For inference the physics is blunt: 10 km of fiber adds about 50 µs one way, more than an entire MoE round trip inside NVL72. Scale-across can place inference fleets and move weights or bulk KV, but nothing inside a decode step should cross it.
+
+## What I'd bet on
+
+Dated, so I can be wrong in public:
+
+1. **Through 2027, the biggest decode-latency wins come from software, not switch silicon.** Barrier-free collectives, GPU-initiated networking and fused communication and compute will move time per output token more than any improvement in hop latency.
+2. **Tensor parallelism keeps shrinking to groups of eight or fewer,** and frontier MoE serving defaults to data-parallel attention plus wide expert parallelism inside the biggest domain available. Model routing will keep adapting to domain size.
+3. **The first non-NVLink fabric to publish one-token MoE round trips at 64 ranks within 2x of NVL72 will matter more than any spec release this year.** I don't know which camp gets there first.
+4. **For single-hop GPU domains, the rack stays the unit through 2027.** Multi-rack domains for inference arrive with optics in 2028, as a premium tier because of power.
+5. **KV traffic gets its own traffic class or plane** in most large deployments as agentic sessions push offload, and converged designs will need real QoS to work.
+6. **Scale-across stays out of the decode path through 2028.**
+
+The question to ask any scale-up fabric isn't its hop latency. It's how long a one-token MoE round trip takes at 64 ranks, and what software got it there.
+
+*Sources are linked inline. Numbers are as published, vendor figures are claims, and anything I derived says so. I interned at Astera Labs until November 2026, and the views here are mine, not Astera's.*

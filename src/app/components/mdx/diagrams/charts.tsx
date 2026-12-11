@@ -529,3 +529,74 @@ export function LayoutMap() {
         </Canvas>
     );
 }
+
+/**
+ * Public latency figures for each layer of a scale-up path, on one log axis: what the hardware costs per hop
+ * against what a collective or all-to-all costs end to end. Values are cited in the post that uses it.
+ */
+export function LatencyLadder() {
+    const rows: { label: string; ns: number; value: string; tone: Tone }[] = [
+        { label: "FEC, one 200G hop", ns: 55, value: "~55 ns", tone: "blue" },
+        { label: "PCIe Gen6 switch hop (vendor claim)", ns: 90, value: "90 ns", tone: "blue" },
+        { label: "Ethernet scale-up switch hop (vendor claim)", ns: 250, value: "250 ns", tone: "blue" },
+        { label: "GB200 remote store, one way", ns: 792, value: "0.79 µs", tone: "blue" },
+        { label: "best small all-reduce, 4 to 8 GPUs", ns: 2370, value: "2.4 µs", tone: "orange" },
+        { label: "NCCL ring all-reduce, one NVLink domain", ns: 11000, value: "11 µs", tone: "orange" },
+        { label: "MoE round trip, 1 token, NVL72, best kernel", ns: 17500, value: "17.5 µs", tone: "orange" },
+        { label: "small all-reduce across InfiniBand nodes", ns: 32000, value: "32 µs+", tone: "orange" },
+        { label: "fiber, 10 km, one way", ns: 50000, value: "~50 µs", tone: "purple" },
+        { label: "MoE dispatch, 128 tokens, 400G RDMA", ns: 77000, value: "77 µs+", tone: "orange" },
+    ];
+    const x0 = 300;
+    const x1 = W - 70;
+    const lo = Math.log10(10);
+    const hi = Math.log10(200000);
+    const X = (ns: number) => x0 + ((Math.log10(ns) - lo) / (hi - lo)) * (x1 - x0);
+    const rh = 25;
+    const y0 = 16;
+    const h = y0 + rows.length * rh + 40;
+    const ticks: [number, string][] = [
+        [10, "10 ns"],
+        [100, "100 ns"],
+        [1000, "1 µs"],
+        [10000, "10 µs"],
+        [100000, "100 µs"],
+    ];
+    return (
+        <Canvas w={W} h={h} title="Latency of each layer of a scale-up path, log scale">
+            {ticks.map(([ns, label]) => (
+                <g key={label}>
+                    <line x1={X(ns)} x2={X(ns)} y1={y0 - 4} y2={y0 + rows.length * rh} stroke={AXIS} />
+                    <Txt x={X(ns)} y={y0 + rows.length * rh + 18} anchor="middle">
+                        {label}
+                    </Txt>
+                </g>
+            ))}
+            {rows.map((r, i) => {
+                const y = y0 + i * rh;
+                return (
+                    <g key={r.label}>
+                        <Txt x={x0 - 12} y={y + 15} anchor="end" tone="ink" size={11}>
+                            {r.label}
+                        </Txt>
+                        <rect
+                            x={x0}
+                            y={y + 4}
+                            width={X(r.ns) - x0}
+                            height={rh - 9}
+                            rx={4}
+                            fill={wash(r.tone, 30)}
+                            stroke={wash(r.tone, 70)}
+                        />
+                        <Txt x={X(r.ns) + 6} y={y + 15} tone={r.tone} size={10.5} weight={600}>
+                            {r.value}
+                        </Txt>
+                    </g>
+                );
+            })}
+            <Txt x={W / 2} y={h - 2} anchor="middle" size={10.5}>
+                blue: hardware, per hop · orange: end to end, mostly synchronization and software · purple: distance
+            </Txt>
+        </Canvas>
+    );
+}

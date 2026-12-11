@@ -1021,3 +1021,155 @@ export function RunPhases() {
         </Canvas>
     );
 }
+
+/** MLA's two absorbed projection BMMs against the attention kernel: share of per-layer time by batch size (eager). */
+export function MlaTimeSplit() {
+    const rows: [number, number, number][] = [
+        [1, 35.6, 23.0],
+        [4, 35.4, 27.2],
+        [16, 34.2, 40.4],
+        [64, 34.1, 83.6],
+        [128, 38.4, 154.4],
+        [256, 66.9, 293.6],
+        [512, 109.4, 584.5],
+    ];
+    const x0 = 70;
+    const x1 = W - 30;
+    const y0 = 52;
+    const y1 = 230;
+    const cw = (x1 - x0) / rows.length;
+    const Y = (f: number) => y1 - f * (y1 - y0);
+    const legend: [Tone, string][] = [
+        ["orange", "two projection BMMs"],
+        ["blue", "attention kernel"],
+    ];
+    return (
+        <Canvas
+            w={W}
+            h={282}
+            title="Share of MLA per-layer time in the projection BMMs and the attention kernel by batch size"
+        >
+            {legend.map(([t, lab], i) => (
+                <g key={lab}>
+                    <rect x={x0 + i * 190} y={6} width={12} height={12} rx={2} fill={wash(t, 45)} stroke={TONE[t]} />
+                    <Txt x={x0 + 18 + i * 190} y={16} tone="ink" size={12}>
+                        {lab}
+                    </Txt>
+                </g>
+            ))}
+            {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                <g key={f}>
+                    <line x1={x0} x2={x1} y1={Y(f)} y2={Y(f)} stroke={AXIS} />
+                    <Txt x={x0 - 8} y={Y(f) + 4} anchor="end">
+                        {`${f * 100}%`}
+                    </Txt>
+                </g>
+            ))}
+            {rows.map(([bs, bmm, attn], i) => {
+                const share = bmm / (bmm + attn);
+                const x = x0 + cw * i + 14;
+                const w = cw - 28;
+                return (
+                    <g key={bs}>
+                        <rect
+                            x={x}
+                            y={Y(share)}
+                            width={w}
+                            height={y1 - Y(share)}
+                            fill={wash("orange", 35)}
+                            stroke={wash("orange", 80)}
+                        />
+                        <rect
+                            x={x}
+                            y={Y(1)}
+                            width={w}
+                            height={Y(share) - Y(1)}
+                            fill={wash("blue", 22)}
+                            stroke={wash("blue", 60)}
+                        />
+                        <Txt x={x + w / 2} y={Y(share) + 17} anchor="middle" tone="orange" size={11.5} weight={600}>
+                            {`${Math.round(share * 100)}%`}
+                        </Txt>
+                        <Txt x={x + w / 2} y={Y(1) - 7} anchor="middle" size={10.5}>
+                            {`${Math.round(bmm + attn)} µs`}
+                        </Txt>
+                        <Txt x={x + w / 2} y={y1 + 18} anchor="middle">
+                            {String(bs)}
+                        </Txt>
+                    </g>
+                );
+            })}
+            <Txt x={(x0 + x1) / 2} y={y1 + 40} anchor="middle">
+                batch size (total per-layer time above each bar)
+            </Txt>
+        </Canvas>
+    );
+}
+
+/** FP16, W4A16 and W8A8 time per BMM at batch 1 as the weight grows through H100's L2 (graph-timed warm loop). */
+export function MlaSizeSweep() {
+    const sizes = [8, 16, 32, 48, 64, 96, 128];
+    const series: { label: string; vals: number[]; tone: Tone }[] = [
+        { label: "W4A16", vals: [5.5, 9.0, 15.6, 22.5, 29.0, 41.8, 55.7], tone: "orange" },
+        { label: "FP16 (cuBLAS)", vals: [3.6, 4.9, 7.6, 21.7, 27.5, 38.6, 49.1], tone: "blue" },
+        { label: "W8A8", vals: [5.1, 6.9, 10.4, 14.3, 17.9, 28.2, 34.4], tone: "green" },
+    ];
+    const x0 = 70;
+    const x1 = W - 140;
+    const y0 = 20;
+    const y1 = 220;
+    const X = (mb: number) => x0 + (mb / 132) * (x1 - x0);
+    const Y = (us: number) => y1 - (us / 60) * (y1 - y0);
+    return (
+        <Canvas
+            w={W}
+            h={272}
+            title="Time per BMM for FP16, W4A16 and W8A8 by weight size, through the point where L2 runs out"
+        >
+            <rect x={X(32)} y={y0} width={X(40) - X(32)} height={y1 - y0} fill={wash("purple", 16)} />
+            <Txt x={X(36)} y={y0 - 6} anchor="middle" tone="purple" size={10.5} weight={600}>
+                L2 runs out
+            </Txt>
+            {[0, 20, 40, 60].map((us) => (
+                <g key={us}>
+                    <line x1={x0} x2={x1} y1={Y(us)} y2={Y(us)} stroke={AXIS} />
+                    <Txt x={x0 - 8} y={Y(us) + 4} anchor="end">
+                        {us === 60 ? "60 µs" : String(us)}
+                    </Txt>
+                </g>
+            ))}
+            <line x1={X(16)} x2={X(16)} y1={y1} y2={Y(24)} stroke={AXIS} strokeDasharray="4 3" />
+            <Txt x={X(16)} y={Y(24) - 6} anchor="middle" size={10.5}>
+                MLA shape
+            </Txt>
+            {sizes.map((mb) => (
+                <Txt key={mb} x={X(mb)} y={y1 + 18} anchor="middle">
+                    {String(mb)}
+                </Txt>
+            ))}
+            <Txt x={(x0 + x1) / 2} y={y1 + 40} anchor="middle">
+                weight size per BMM (MB)
+            </Txt>
+            {series.map(({ label, vals, tone }) => {
+                const pts = vals.map((v, i) => [X(sizes[i]), Y(v)] as const);
+                const last = pts[pts.length - 1];
+                return (
+                    <g key={label}>
+                        <polyline
+                            points={pts.map(([x, y]) => `${x},${y}`).join(" ")}
+                            fill="none"
+                            stroke={TONE[tone]}
+                            strokeWidth={2.4}
+                        />
+                        {pts.map(([x, y], i) => (
+                            <circle key={i} cx={x} cy={y} r={3.5} fill={TONE[tone]} />
+                        ))}
+                        <Txt x={last[0] + 10} y={last[1] + 4} tone={tone} size={11} weight={600}>
+                            {label}
+                        </Txt>
+                    </g>
+                );
+            })}
+        </Canvas>
+    );
+}

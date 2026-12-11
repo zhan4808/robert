@@ -44,10 +44,9 @@ githubUrl: https://github.com/zhan4808/sglang
 <Section id="cost" title="How much time they take">
   I timed both BMMs separately from the FlashInfer MLA attention kernel, launch by launch with CUDA events and no CUDA graph (eager mode). At batch size 1 the two BMMs take 35.6 µs per layer and the attention kernel 23.0 µs, so the BMMs are 61% of the time. Across 61 layers that's 2.17 ms per token.
 
-  <Figure
-    src="/mla-profiling/time_split.webp"
-    alt="Per-layer time of the two absorbed BMMs and the attention kernel across batch sizes, with the BMMs' share of the total"
-    caption="Per-layer time, eager mode, DeepSeek-V3 shapes, 2,048-token context. The BMMs stay near 35 µs through batch size 128 while attention grows with the batch, so their share falls from 61% to 16%."
+  <Diagram
+    name="mla-time-split"
+    caption="Share of per-layer time, eager mode, DeepSeek-V3 shapes, 2,048-token context. The BMMs stay near 35 µs through batch size 128 while attention grows with the batch, so their share falls from 61% to 16%."
   />
 
   BMM time stays near 35 µs up to batch size 128 because the weights, not the batch, are most of the bytes. Attention time grows with the batch, so the BMMs' share falls to 20% at 128 and 16% at 512.
@@ -115,10 +114,9 @@ githubUrl: https://github.com/zhan4808/sglang
 
   Output error against FP16 is about 0.9% relative. I didn't measure perplexity with it. The times include the extra activation kernel.
 
-  <Figure
-    src="/mla-profiling/size_sweep.webp"
-    alt="Time per BMM against weight size for FP16, W4A16 and W8A8, with the 32 to 40 MB band where L2 runs out"
-    caption="Time per BMM at batch size 1, graph-timed, as the weight size grows past what L2 holds. FP16 jumps between 32 and 48 MB. W8A8 is slower than FP16 below that band and 1.4 to 1.5× faster above it. W4A16 never wins."
+  <Diagram
+    name="mla-size-sweep"
+    caption="Time per BMM at batch size 1, graph-timed, as the weight grows past what L2 holds (shaded, 32 to 40 MB). FP16 jumps between 32 and 48 MB. W8A8 is slower than FP16 below that band and 1.4 to 1.5× faster above it. W4A16 never wins."
   />
 
   Below about 36 MB FP16 wins, including at the 16 MB MLA shape, where W8A8 is 0.70×. Above it W8A8 is 1.4 to 1.5× faster than FP16, and it beats W4A16 at every size. Stacking several layers' 16 MB weights into one step crosses the same line: FP16 wins at two layers (32 MB) and W8A8 wins from three (48 MB, 1.44×). At batch size 64 and up the work turns compute-bound and cuBLAS wins again (W8A8 0.35 to 0.50×).

@@ -3,7 +3,7 @@ title: "Profiling MLA's Absorbed-Projection BMMs on H100, and Why INT4 Didn't He
 shortTitle: MLA Profiling
 description: In eager mode at batch size 1, MLA's absorbed projection BMMs take 61% of attention-layer time on DeepSeek-V3 shapes. Weight-only INT4 keeps quality but runs at about half the speed of FP16, partly because the weights sit in L2 in an isolated benchmark loop and mostly because the kernel is bound by dequantization.
 longDescription: MLA keeps a compact latent per token instead of full K and V, and folds the up-projections into two batched matmuls per layer. I profiled those BMMs on H100 with DeepSeek-V3 shapes and tried weight-only INT4 on them. Dequantization overhead keeps the INT4 kernel at about 2.7× its memory cost, in a warm single-operator loop L2 residency takes away what is left of the upside at the 16 MB MLA shape, and a W8A8 kernel that skips dequantization wins only once the weights no longer fit in L2.
-date: "2026"
+date: August 2026
 updated: "2026-11-21"
 year: 2026
 order: 1

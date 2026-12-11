@@ -13,30 +13,23 @@ export default function FrontPage() {
             <h1 className="font-serif text-display font-normal">Robert Zhang</h1>
             <div className="cited-prose flex flex-col gap-4 text-body leading-body text-prose [text-wrap:pretty]">
                 <p>
-                    I just spent six months in the CTO office at <Cited source="astera">Astera Labs</Cited>, making
-                    large models run fast on hardware that wasn&apos;t built around them. Now I&apos;m finishing
-                    electrical engineering at <Cited source="purdue">Purdue</Cited> and researching at{" "}
-                    <Cited source="socet">Purdue SoCET</Cited>.
-                </p>
-                <p>
-                    Before that I was at <Cited source="sandisk">SanDisk</Cited>, in{" "}
-                    <Cited source="labs">a couple of research labs</Cited>, and a fellow at{" "}
-                    <Cited source="comma">Comma Capital</Cited>.
-                </p>
-                <p>
-                    Lately I&apos;ve been writing a four-part series on{" "}
+                    I just finished up six months at <Cited source="astera">Astera Labs</Cited>, measuring how PCIe and
+                    Ethernet scale-up fabrics hold up under LLM inference and building agents for chip design. I wrote
+                    up what I learned in{" "}
                     <Link href="/blog/tp-without-nvlink" className="ink-link">
-                        LLM inference without NVLink
-                    </Link>
-                    ; before that I{" "}
-                    <Link href="/projects/mla-profiling" className="ink-link">
-                        profiled MLA kernels on H100
+                        a four-part series
                     </Link>
                     .
                 </p>
                 <p>
-                    Away from a terminal I&apos;m usually on a road bike, hiking somewhere with a big view, or watching
-                    Liverpool and Real Madrid. I keep{" "}
+                    Now I&apos;m wrapping up electrical engineering at <Cited source="purdue">Purdue</Cited> and
+                    researching at <Cited source="socet">Purdue SoCET</Cited>. Before that I was at{" "}
+                    <Cited source="sandisk">SanDisk</Cited>, in <Cited source="labs">a couple of research labs</Cited>,
+                    and a fellow at <Cited source="comma">Comma Capital</Cited>.
+                </p>
+                <p>
+                    Away from a terminal I&apos;m usually hiking somewhere with a big view or watching too much sports,
+                    from Liverpool to F1 to golf. I keep{" "}
                     <Link href="/gallery" className="ink-link">
                         a few photos
                     </Link>{" "}

@@ -10,7 +10,6 @@ import TopNav from "../../components/top-nav";
 import InlineLink from "../../components/inline-link";
 import { HEADER, HEADER_SUBTITLE, HEADER_TITLE, MetaLine } from "../../components/meta-line";
 import { ContentsButton, TableOfContents } from "../../components/mdx/toc";
-import { useGlideScroll } from "../../components/use-glide-scroll";
 import { HOVER_CARD, useHoverCard } from "../../components/use-hover-card";
 import { LAST_PROJECT_KEY, nameOf, primaryLink, type Project } from "../../data/project-helpers";
 import type { ImageMeta } from "../../../lib/images";
@@ -64,8 +63,6 @@ export default function ProjectPage({
 }) {
     const { slug } = project;
     const still = useReducedMotion() ?? false;
-
-    useGlideScroll();
 
     // Arriving with a slide (from the strip or a neighbouring project), the page slides in as soon as it has rendered.
     const [arrivedSliding] = useState(() => typeof window !== "undefined" && isTransitioning());

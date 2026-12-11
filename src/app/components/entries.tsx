@@ -105,9 +105,11 @@ const ROW = "grid grid-cols-[4rem_1fr_auto] items-baseline gap-x-5";
 
 /**
  * One line of the combined index: date, title and what it is. Posts and projects share the same row. A series is
- * its name, how many parts it has, and a line for each part underneath, each linking to its post.
+ * its name, how many parts it has, and a line for each part underneath, each linking to its post. In a list with no
+ * year headings, `latestYear` makes anything from an earlier year show its year instead of a bare month.
  */
-export function EntryRow({ entry, bare = false }: { entry: Entry; bare?: boolean }) {
+export function EntryRow({ entry, bare = false, latestYear }: { entry: Entry; bare?: boolean; latestYear?: number }) {
+    const when = latestYear !== undefined && entry.year < latestYear ? String(entry.year) : shortDate(entry.date);
     const head = (
         <Link
             href={entry.href}
@@ -115,7 +117,7 @@ export function EntryRow({ entry, bare = false }: { entry: Entry; bare?: boolean
             rel={entry.external ? "noopener noreferrer" : undefined}
             className={`group ${ROW} py-2 focus-ring`}
         >
-            <span className="text-small tabular-nums text-muted">{shortDate(entry.date)}</span>
+            <span className="text-small tabular-nums text-muted">{when}</span>
             <span className="min-w-0 text-body leading-snug">
                 <span className={TITLE}>{entry.title}</span>
                 {entry.parts && <span className="ml-2 text-small text-muted">{partsLabel(entry.parts.length)}</span>}

@@ -6,7 +6,7 @@ import KoiBanner from "./components/koi-banner";
 import SiteFooter from "./components/site-footer";
 import TopNav from "./components/top-nav";
 
-const RECENT = 5;
+const RECENT = 8;
 
 const MORE = "ink-link text-small text-muted";
 
@@ -37,7 +37,7 @@ export default function Home() {
                     </ListHeading>
                     <ul>
                         {entries.map((entry) => (
-                            <EntryRow key={entry.href} entry={entry} />
+                            <EntryRow key={entry.href} entry={entry} latestYear={entries[0]?.year} />
                         ))}
                     </ul>
                 </section>

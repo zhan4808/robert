@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import PondImage from "../../components/pond-image";
 import SiteFooter from "../../components/site-footer";
 import TopNav from "../../components/top-nav";
-import { useGlideScroll } from "../../components/use-glide-scroll";
 import { HOVER_CARD, useHoverCard } from "../../components/use-hover-card";
 import type { ImageMeta } from "../../../lib/images";
 import { PostCover, type CoverSource } from "../post-cover";
@@ -17,8 +16,6 @@ export type Band = { image: string; meta?: ImageMeta } | { gradient: string };
 
 /** The shell of a post: the nav, the reading column fading in on arrival, and the footer. */
 export default function PostPage({ children }: { children: ReactNode }) {
-    useGlideScroll();
-
     return (
         <div className="min-h-screen w-full bg-background text-foreground">
             <TopNav />

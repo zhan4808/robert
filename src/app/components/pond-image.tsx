@@ -1,7 +1,7 @@
 "use client";
 
 import Image, { type StaticImageData } from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/utils";
 
 type Props = {
@@ -23,7 +23,8 @@ type Props = {
  * has edges. Each stroke starts on a grid point, takes the photo's colour there and travels along the edge it sits on
  * (perpendicular to the brightness gradient) until the colour under it changes, so the brushwork follows the forms. A
  * stroke is laid down as a few bristles, each a shade off, so it reads as paint rather than a felt-tip line. Once the
- * painting is down, the photo fades in over it; hovering thins the photo a little, so the brushwork shows through.
+ * painting is down, the photo fades in over it. Under a mouse, the photo thins in a soft circle that follows the
+ * cursor, so the brushwork shows through only where you're looking.
  *
  * Plain Canvas 2D, nothing to load. With reduced motion, it's just the photo.
  */
@@ -35,6 +36,12 @@ const PASSES = [
     { radius: 0.0075, detail: 0.06, alpha: 0.95 },
 ];
 const PAINT_MS = 1600;
+// The hover window: its radius as a share of the frame's short side, how far the photo thins at its centre, and how
+// quickly it follows the cursor and opens or closes (share of the remaining distance per frame).
+const LENS = 0.3;
+const LENS_FLOOR = 0.12;
+const FOLLOW = 0.22;
+const GROW = 0.14;
 // Working resolution of the sampled photo, on its long side.
 const WORK = 220;
 
@@ -61,10 +68,13 @@ function planStrokes(img: HTMLImageElement, w: number, h: number): Stroke[] {
     off.height = sh;
     const o = off.getContext("2d", { willReadFrequently: true });
     if (!o) return [];
-    const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    const cw = w / k;
-    const ch = h / k;
-    o.drawImage(img, (img.naturalWidth - cw) / 2, (img.naturalHeight - ch) / 2, cw, ch, 0, 0, sw, sh);
+    // Draw the whole photo scaled to cover, rather than cutting a source rectangle out of it: with a srcset, the
+    // reported natural size is density-corrected while drawImage's source rectangle can be in raw bitmap pixels, and
+    // the painting then copies only the photo's top-left corner.
+    const ar = img.naturalWidth / img.naturalHeight;
+    const dw = ar > sw / sh ? sh * ar : sw;
+    const dh = ar > sw / sh ? sh : sw / ar;
+    o.drawImage(img, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
     let px: Uint8ClampedArray;
     try {
         px = o.getImageData(0, 0, sw, sh).data;
@@ -222,6 +232,9 @@ export default function PondImage({ src, alt, ratio, sizes, priority, className,
     const [loaded, setLoaded] = useState(false);
     // "idle": nothing painted yet; "painting": strokes going down; "shown": the photo has faded in over the paint.
     const [stage, setStage] = useState<"idle" | "painting" | "shown">("idle");
+    // Whether the canvas holds a painting (not under reduced motion), and the hover window's live state.
+    const painted = useRef(false);
+    const lens = useRef({ x: 0, y: 0, tx: 0, ty: 0, r: 0, tr: 0, raf: 0 });
 
     // A cached photo can finish loading before hydration attaches onLoad.
     useEffect(() => {
@@ -268,6 +281,7 @@ export default function PondImage({ src, alt, ratio, sizes, priority, className,
                 if (t < 1) raf = requestAnimationFrame(frame);
                 else {
                     ctx.globalAlpha = 1;
+                    painted.current = true;
                     setStage("shown");
                 }
             };
@@ -290,11 +304,59 @@ export default function PondImage({ src, alt, ratio, sizes, priority, className,
         };
     }, [loaded]);
 
+    useEffect(() => () => cancelAnimationFrame(lens.current.raf), []);
+
+    // Eases the window toward the cursor and its target size, and masks the photo to match.
+    const step = () => {
+        const l = lens.current;
+        const img = imgRef.current;
+        if (!img) return;
+        l.x += (l.tx - l.x) * FOLLOW;
+        l.y += (l.ty - l.y) * FOLLOW;
+        l.r += (l.tr - l.r) * GROW;
+        const settled = Math.abs(l.tr - l.r) < 0.5 && Math.abs(l.tx - l.x) < 0.5 && Math.abs(l.ty - l.y) < 0.5;
+        if (l.tr === 0 && l.r < 1) {
+            l.r = 0;
+            img.style.maskImage = "";
+            img.style.webkitMaskImage = "";
+            l.raf = 0;
+            return;
+        }
+        const mask = `radial-gradient(circle ${l.r.toFixed(1)}px at ${l.x.toFixed(1)}px ${l.y.toFixed(1)}px, rgba(0,0,0,${LENS_FLOOR}) 0%, rgba(0,0,0,${LENS_FLOOR}) 45%, #000 100%)`;
+        img.style.maskImage = mask;
+        img.style.webkitMaskImage = mask;
+        l.raf = settled ? 0 : requestAnimationFrame(step);
+    };
+    const run = () => {
+        if (!lens.current.raf) lens.current.raf = requestAnimationFrame(step);
+    };
+    const onPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+        if (e.pointerType !== "mouse" || stage !== "shown" || !painted.current) return;
+        const box = e.currentTarget.getBoundingClientRect();
+        const l = lens.current;
+        l.tx = e.clientX - box.left;
+        l.ty = e.clientY - box.top;
+        if (l.r === 0) {
+            // Open where the cursor came in, rather than sliding over from the last place it left.
+            l.x = l.tx;
+            l.y = l.ty;
+        }
+        l.tr = LENS * Math.min(box.width, box.height);
+        run();
+    };
+    const onLeave = () => {
+        lens.current.tr = 0;
+        run();
+    };
+
     return (
         <div
             ref={wrapRef}
-            className={cn("group/photo relative w-full overflow-hidden rounded-[2px] bg-tile", className)}
+            className={cn("relative w-full overflow-hidden rounded-[2px] bg-tile", className)}
             style={{ aspectRatio: ratio }}
+            onPointerEnter={onPointer}
+            onPointerMove={onPointer}
+            onPointerLeave={onLeave}
         >
             <canvas ref={canvasRef} aria-hidden className="absolute inset-0 h-full w-full" />
             <Image
@@ -309,10 +371,8 @@ export default function PondImage({ src, alt, ratio, sizes, priority, className,
                 onLoad={() => setLoaded(true)}
                 className={cn(
                     "object-cover transition-opacity ease-out",
-                    // Hidden while the canvas paints; then a slow fade in over the paint. Hovering thins it a little.
-                    stage === "shown"
-                        ? "opacity-100 duration-[1200ms] group-hover/photo:opacity-[0.78] group-hover/photo:duration-500"
-                        : "opacity-0 duration-0"
+                    // Hidden while the canvas paints, then a slow fade in over the paint.
+                    stage === "shown" ? "opacity-100 duration-[1200ms]" : "opacity-0 duration-0"
                 )}
             />
         </div>

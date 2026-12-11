@@ -31,6 +31,8 @@ Relative error against FP16 was about 0.009 with both operands quantized. All ti
 
 To isolate the cache, I kept the MLA head structure at batch size 1 and scaled the latent dimension, so the weight matrix grew from 8 MiB to 128 MiB. The full table is on the [project page](/projects/mla-profiling#w8a8). FP16 grows slowly up to 32 MiB, then nearly triples between 32 and 48 MiB as it falls out of L2 and starts streaming from HBM. W8A8 grows smoothly through the same range, because at INT8 those matrices are half the size and its cost is roughly proportional to the bytes it reads.
 
+<Diagram name="l2-flip" caption="W8A8 against FP16 at batch 1 as the weight matrix grows. The sign flips between 32 and 48 MiB, right where H100's effective L2 runs out. Warm single-operator loop, graph-timed. Data from the project page." />
+
 H100 has 50 MB of L2 on paper. When I measured the effective capacity, the answer was about 36 MiB, and the sign flips between 32 and 48 MiB, consistent with that: below it W8A8 is 0.7× of FP16, above it 1.4 to 1.5×. Below the line, FP16's bytes were coming from cache, so INT8 saved traffic nobody was paying for and added an activation-quant launch plus a less tuned GEMM. Above the line, the saved bytes are real HBM reads, and because nothing in the inner loop converts, the saving shows up as latency.
 
 W4A16 loses at every size. It moves a quarter of FP16's bytes and still can't win, which is the conversion ceiling from the previous section.

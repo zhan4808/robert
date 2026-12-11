@@ -716,3 +716,45 @@ export function EagerVsGraph() {
         </Canvas>
     );
 }
+
+export function KvPaths() {
+    const s = new Sketch("kvpaths");
+    // prefill pool and decode domain
+    s.text(122, 26, "prefill GPUs", { anchor: "middle", size: 13, weight: 700 });
+    s.rect(12, 36, 220, 70, { tone: "muted", rough: 0.6 });
+    gpus(s, 24, 52, 8, 20, 6, "blue", 0, false);
+    s.text(589, 26, "decode GPUs, one scale-up domain", { anchor: "middle", size: 13, weight: 700 });
+    s.rect(470, 36, 238, 110, { tone: "blue", rough: 0.6 });
+    gpus(s, 482, 52, 8, 20, 7, "blue", 0, false);
+    s.text(589, 102, "expert all-to-all", { anchor: "middle", size: 11, tone: "blue", weight: 600 });
+    s.text(589, 118, "stays on the scale-up fabric", { anchor: "middle", size: 11, tone: "blue" });
+    // NICs and the handoff
+    s.box(250, 58, 56, 28, ["NIC"], { tone: "orange", size: 11 });
+    s.box(402, 58, 56, 28, ["NIC"], { tone: "orange", size: 11 });
+    s.line(232, 72, 250, 72, { tone: "muted" });
+    s.line(458, 72, 470, 72, { tone: "muted" });
+    s.arrow(306, 72, 402, 72, { tone: "orange", width: 2.4 });
+    s.text(354, 48, "KV handoff", { anchor: "middle", size: 11.5, tone: "orange", weight: 700 });
+    s.text(354, 106, "scale-out RDMA", { anchor: "middle", size: 11, tone: "orange" });
+    s.text(354, 130, "the same NICs carry any", { anchor: "middle", size: 10.5, tone: "muted" });
+    s.text(354, 144, "EP wider than the domain", { anchor: "middle", size: 10.5, tone: "muted" });
+    // offload tiers
+    const tiers: [number, number, string[], string][] = [
+        [300, 500, ["host DRAM"], "PCIe or NVLink-C2C"],
+        [452, 566, ["local NVMe"], "PCIe"],
+        [592, 650, ["network flash,", "shared storage"], "storage network"],
+    ];
+    tiers.forEach(([x, from, lab, link]) => {
+        s.box(x, 214, 116, 40, lab, { tone: "purple", size: 11 });
+        s.arrow(from, 146, x + 58, 214, { tone: "purple", width: 1.6 });
+        s.text(x + 58, 270, link, { anchor: "middle", size: 10.5, tone: "muted" });
+    });
+    s.text(150, 222, "offload and reload:", { anchor: "middle", size: 11.5, tone: "purple", weight: 700 });
+    s.text(150, 238, "every new turn of a long", { anchor: "middle", size: 10.5, tone: "muted" });
+    s.text(150, 252, "agent session reads back", { anchor: "middle", size: 10.5, tone: "muted" });
+    return (
+        <Canvas w={W} h={284} title="Where KV cache moves in disaggregated serving">
+            {s.els}
+        </Canvas>
+    );
+}

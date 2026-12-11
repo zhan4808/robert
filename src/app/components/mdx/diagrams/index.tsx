@@ -1,9 +1,13 @@
 import type { ComponentType } from "react";
 import { MUTED } from "../styles";
 import {
+    BaselineSpeedup,
     BreakdownChart,
     ForcedChart,
     LatencyChart,
+    EpOffDomain,
+    InteractivityBand,
+    L2Flip,
     LatencyLadder,
     LayoutMap,
     ScaleUpTrends,
@@ -35,6 +39,11 @@ const DIAGRAMS: Record<string, ComponentType> = {
     "scale-up-trends": ScaleUpTrends,
     "layout-map": LayoutMap,
     "latency-ladder": LatencyLadder,
+    "ep-off-domain": EpOffDomain,
+    "interactivity-band": InteractivityBand,
+    "kv-paths": sketches.KvPaths,
+    "l2-flip": L2Flip,
+    "baseline-speedup": BaselineSpeedup,
 };
 
 /**

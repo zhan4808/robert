@@ -600,3 +600,270 @@ export function LatencyLadder() {
         </Canvas>
     );
 }
+
+/** Share of each GPU's expert-parallel bytes that must leave its scale-up domain, (N − S)/N under uniform routing. */
+export function EpOffDomain() {
+    const widths = [8, 16, 32, 64, 128, 256];
+    const series: { label: string; s: number; tone: Tone }[] = [
+        { label: "8-GPU node", s: 8, tone: "orange" },
+        { label: "72-GPU NVL72", s: 72, tone: "blue" },
+    ];
+    const x0 = 70;
+    const x1 = W - 150;
+    const y0 = 24;
+    const y1 = 214;
+    const X = (i: number) => x0 + (i / (widths.length - 1)) * (x1 - x0);
+    const Y = (pct: number) => y1 - (pct / 100) * (y1 - y0);
+    return (
+        <Canvas w={W} h={272} title="Share of expert-parallel traffic that leaves the scale-up domain">
+            {[0, 25, 50, 75, 100].map((p) => (
+                <g key={p}>
+                    <line x1={x0} x2={x1} y1={Y(p)} y2={Y(p)} stroke={AXIS} />
+                    <Txt x={x0 - 8} y={Y(p) + 4} anchor="end">
+                        {`${p}%`}
+                    </Txt>
+                </g>
+            ))}
+            {widths.map((n, i) => (
+                <Txt key={n} x={X(i)} y={y1 + 20} anchor="middle">
+                    {String(n)}
+                </Txt>
+            ))}
+            <Txt x={(x0 + x1) / 2} y={y1 + 42} anchor="middle">
+                expert-parallel width (GPUs)
+            </Txt>
+            {series.map(({ label, s, tone }) => {
+                const pts = widths.map((n, i) => [X(i), Y((Math.max(0, n - s) / n) * 100)] as const);
+                const last = pts[pts.length - 1];
+                return (
+                    <g key={label}>
+                        <polyline
+                            points={pts.map(([x, y]) => `${x},${y}`).join(" ")}
+                            fill="none"
+                            stroke={TONE[tone]}
+                            strokeWidth={2.4}
+                        />
+                        {pts.map(([x, y], i) => (
+                            <circle key={i} cx={x} cy={y} r={3.5} fill={TONE[tone]} />
+                        ))}
+                        <Txt x={last[0] + 10} y={last[1] + 4} tone={tone} size={11.5} weight={600}>
+                            {`${label} domain`}
+                        </Txt>
+                    </g>
+                );
+            })}
+            <Txt x={x0 + 4} y={y0 - 8} size={10.5}>
+                inside the domain: 900 GB/s per GPU each way on NVLink 5 · outside: about 50 GB/s per 400G NIC
+            </Txt>
+        </Canvas>
+    );
+}
+
+/** GB200 NVL72 against B200 HGX per GPU on DeepSeek-R1, by interactivity (SemiAnalysis InferenceX, May 2026). */
+export function InteractivityBand() {
+    const pts: [number, number][] = [
+        [25, 1.15],
+        [100, 2.23],
+        [125, 4.39],
+        [150, 3.3],
+        [250, 0.97],
+    ];
+    const x0 = 70;
+    const x1 = W - 40;
+    const y0 = 20;
+    const y1 = 210;
+    const X = (v: number) => x0 + ((v - 0) / 275) * (x1 - x0);
+    const Y = (r: number) => y1 - (r / 5) * (y1 - y0);
+    return (
+        <Canvas w={W} h={262} title="GB200 NVL72 versus B200 HGX per GPU, by tokens per second per user">
+            <rect x={X(100)} y={y0} width={X(150) - X(100)} height={y1 - y0} fill={wash("blue", 12)} />
+            <Txt x={(X(100) + X(150)) / 2} y={y1 - 8} anchor="middle" tone="blue" size={10.5} weight={600}>
+                interactive band
+            </Txt>
+            {[0, 1, 2, 3, 4, 5].map((r) => (
+                <g key={r}>
+                    <line
+                        x1={x0}
+                        x2={x1}
+                        y1={Y(r)}
+                        y2={Y(r)}
+                        stroke={AXIS}
+                        strokeDasharray={r === 1 ? "5 4" : undefined}
+                    />
+                    <Txt x={x0 - 8} y={Y(r) + 4} anchor="end">
+                        {`${r}x`}
+                    </Txt>
+                </g>
+            ))}
+            <Txt x={x0 + 6} y={Y(1) - 6} size={10.5}>
+                parity
+            </Txt>
+            {[25, 50, 100, 150, 200, 250].map((v) => (
+                <Txt key={v} x={X(v)} y={y1 + 20} anchor="middle">
+                    {String(v)}
+                </Txt>
+            ))}
+            <Txt x={(x0 + x1) / 2} y={y1 + 42} anchor="middle">
+                tokens/s per user
+            </Txt>
+            <polyline
+                points={pts.map(([v, r]) => `${X(v)},${Y(r)}`).join(" ")}
+                fill="none"
+                stroke={TONE.orange}
+                strokeWidth={2.4}
+            />
+            {pts.map(([v, r]) => (
+                <g key={v}>
+                    <circle cx={X(v)} cy={Y(r)} r={4} fill={TONE.orange} />
+                    <Txt
+                        x={v === 25 ? X(v) : v === 100 || v === 250 ? X(v) - 8 : X(v) + 8}
+                        y={v === 25 ? Y(r) + 22 : Y(r) - 7}
+                        anchor={v === 25 ? "middle" : v === 100 || v === 250 ? "end" : "start"}
+                        tone="orange"
+                        size={11}
+                        weight={600}
+                    >
+                        {`${r}x`}
+                    </Txt>
+                </g>
+            ))}
+        </Canvas>
+    );
+}
+
+/** W8A8 over FP16 at batch 1 as the weight matrix grows through H100's L2 (mla-profiling, graph-timed warm loop). */
+export function L2Flip() {
+    const rows: [number, number][] = [
+        [8, 0.7],
+        [16, 0.7],
+        [32, 0.73],
+        [48, 1.52],
+        [64, 1.53],
+        [96, 1.37],
+        [128, 1.43],
+    ];
+    const x0 = 70;
+    const x1 = W - 30;
+    const y0 = 24;
+    const y1 = 200;
+    const cw = (x1 - x0) / rows.length;
+    const Y = (r: number) => y1 - (r / 2) * (y1 - y0);
+    const lineX = x0 + cw * 3;
+    return (
+        <Canvas w={W} h={252} title="W8A8 speedup over FP16 by weight size">
+            {[0, 0.5, 1, 1.5, 2].map((r) => (
+                <g key={r}>
+                    <line
+                        x1={x0}
+                        x2={x1}
+                        y1={Y(r)}
+                        y2={Y(r)}
+                        stroke={AXIS}
+                        strokeDasharray={r === 1 ? "5 4" : undefined}
+                    />
+                    <Txt x={x0 - 8} y={Y(r) + 4} anchor="end">
+                        {`${r}x`}
+                    </Txt>
+                </g>
+            ))}
+            {rows.map(([mib, r], i) => {
+                const tone: Tone = r < 1 ? "orange" : "green";
+                const x = x0 + cw * i + 12;
+                return (
+                    <g key={mib}>
+                        <rect
+                            x={x}
+                            y={Y(r)}
+                            width={cw - 24}
+                            height={y1 - Y(r)}
+                            rx={4}
+                            fill={wash(tone, 35)}
+                            stroke={wash(tone, 75)}
+                        />
+                        <Txt x={x + (cw - 24) / 2} y={Y(r) - 6} anchor="middle" tone={tone} size={11} weight={600}>
+                            {`${r.toFixed(2)}x`}
+                        </Txt>
+                        <Txt x={x + (cw - 24) / 2} y={y1 + 18} anchor="middle">
+                            {String(mib)}
+                        </Txt>
+                    </g>
+                );
+            })}
+            <line x1={lineX} x2={lineX} y1={y0} y2={y1} stroke={TONE.blue} strokeWidth={1.6} strokeDasharray="4 3" />
+            <Txt x={lineX - 6} y={y0 + 10} anchor="end" tone="blue" size={10.5} weight={600}>
+                fits in L2: FP16 wins
+            </Txt>
+            <Txt x={lineX + 6} y={y0 + 10} tone="blue" size={10.5} weight={600}>
+                streams from HBM: INT8 wins
+            </Txt>
+            <Txt x={(x0 + x1) / 2} y={y1 + 40} anchor="middle">
+                weight matrix size (MiB), effective L2 about 36 MiB
+            </Txt>
+        </Canvas>
+    );
+}
+
+/** Marlin fp8 W8A16 speedup against two bf16 baselines, by token count (CUDA-graph timing). */
+export function BaselineSpeedup() {
+    const tokens = [16, 256, 512, 1024, 2048];
+    const series: { label: string; vals: number[]; tone: Tone }[] = [
+        { label: "vs the original bf16 baseline", vals: [1.93, 1.23, 2.97, 2.64, 2.62], tone: "orange" },
+        { label: "vs vLLM's bf16 fused_experts", vals: [1.9, 1.37, 1.23, 0.78, 0.59], tone: "blue" },
+    ];
+    const x0 = 70;
+    const x1 = W - 200;
+    const y0 = 20;
+    const y1 = 200;
+    const X = (i: number) => x0 + (i / (tokens.length - 1)) * (x1 - x0);
+    const Y = (r: number) => y1 - (r / 3.5) * (y1 - y0);
+    return (
+        <Canvas w={W} h={252} title="Quantized speedup against two bf16 baselines by token count">
+            {[0, 1, 2, 3].map((r) => (
+                <g key={r}>
+                    <line
+                        x1={x0}
+                        x2={x1}
+                        y1={Y(r)}
+                        y2={Y(r)}
+                        stroke={AXIS}
+                        strokeDasharray={r === 1 ? "5 4" : undefined}
+                    />
+                    <Txt x={x0 - 8} y={Y(r) + 4} anchor="end">
+                        {`${r}x`}
+                    </Txt>
+                </g>
+            ))}
+            <Txt x={x0 + 6} y={Y(1) - 6} size={10.5}>
+                parity
+            </Txt>
+            {tokens.map((t, i) => (
+                <Txt key={t} x={X(i)} y={y1 + 20} anchor="middle">
+                    {t.toLocaleString("en-US")}
+                </Txt>
+            ))}
+            <Txt x={(x0 + x1) / 2} y={y1 + 42} anchor="middle">
+                tokens
+            </Txt>
+            {series.map(({ label, vals, tone }) => {
+                const pts = vals.map((v, i) => [X(i), Y(v)] as const);
+                const last = pts[pts.length - 1];
+                return (
+                    <g key={label}>
+                        <polyline
+                            points={pts.map(([x, y]) => `${x},${y}`).join(" ")}
+                            fill="none"
+                            stroke={TONE[tone]}
+                            strokeWidth={2.4}
+                        />
+                        {pts.map(([x, y], i) => (
+                            <circle key={i} cx={x} cy={y} r={3.5} fill={TONE[tone]} />
+                        ))}
+                        <Txt x={last[0] + 10} y={last[1] + 4} tone={tone} size={11} weight={600}>
+                            {label}
+                        </Txt>
+                    </g>
+                );
+            })}
+        </Canvas>
+    );
+}

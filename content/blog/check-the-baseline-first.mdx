@@ -73,7 +73,7 @@ To check, I swapped in vLLM's production bf16 `fused_experts` kernel and quantiz
 |   1024 |               8114 |           2404 |                  3071 |
 |   2048 |              14917 |           3377 |                  5690 |
 
-{/* FIGURE NEEDED: speedup vs bf16 over tokens, the FlagGems-baseline curve rising at high T beside the vLLM-baseline curve falling below 1.0 */}
+<Diagram name="baseline-speedup" caption="The same quantized kernel against two bf16 baselines. Against the original baseline the win grows at high token counts. Against vLLM's production kernel it shrinks and falls below parity between 512 and 1,024 tokens. Same data as the table, CUDA-graph timing." />
 
 Against a well-tuned baseline the small-token win holds and gets bigger: fp8 W8A16 is 1.76 to 1.90 times faster at 128 tokens and below. At high token counts it reverses. Quantized is 0.59 times the speed of bf16 at 2,048 tokens. That's the result the roofline expects. Weight-only quantization halves the weight bytes, but the int8 or fp8 tile still has to be converted to bf16 inside the loop before the tensor cores can use it. That conversion sets a compute ceiling below bf16's, so once the layer stops being bound by weight bytes, the quantized path has to lose.
 

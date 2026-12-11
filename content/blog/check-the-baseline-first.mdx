@@ -2,10 +2,11 @@
 title: "Before You Trust a Speedup, Check the Baseline"
 shortTitle: "Check the baseline first"
 subtitle: "five wrong answers from one fused-MoE quantization study, and the checks that caught them"
-date: December 2026
+date: November 21, 2026
 year: 2026
 order: -5
 kind: technical
+updated: "2026-12-10"
 ---
 
 Does weight-only quantization make a mixture-of-experts layer faster, and up to how many tokens? I studied that question for one shape: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) on an H100. Along the way I got five confident answers that were wrong. Each came from a broken comparison point or a misleading harness, not from the physics of quantization.
@@ -110,3 +111,5 @@ What caught each one was a number the measurement had to agree with: peak FLOPs,
 - The fast path appears in a profiler trace once.
 - A roofline estimate exists before the measurement, so a disagreement has somewhere to go.
 - Clocks locked and measurement order rotated for the numbers you'll quote.
+
+*Measured on an H100 in summer 2026 and written up in November. Updated in December with figures.*

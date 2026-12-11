@@ -2,7 +2,7 @@
 title: "Parallelism or Network First? Start With the SLO"
 shortTitle: Parallelism or network first
 subtitle: "how serving parallelism and the network hierarchy shape each other, and why the building is starting to decide for you"
-date: December 2026
+date: December 10, 2026
 year: 2026
 order: -8
 kind: technical
@@ -101,7 +101,7 @@ The tiers step down by about 9x, then 4x. On GB300, 900 GB/s per direction of NV
 
 ## When the building picks the tier
 
-Spending isn't what's slowing down in 2026. Delivery is. Business Insider put this year's capex for the largest spenders at $803 to $828 billion, with Alphabet and Amazon guiding 2027 higher ([Business Insider via Yahoo, Oct 2026](https://finance.yahoo.com/technology/ai/articles/ai-hyperscalers-expected-finish-spending-081101595.html)). But Currence counted about 16 GW scheduled to come online in 2026 with only about 5 GW under construction, and expects 30 to 50% of it to slip ([Network World, Jul 2026](https://www.networkworld.com/article/4201941/up-to-50-of-data-center-capacity-slated-for-2026-could-be-delayed.html)). Epoch found about 0.3 GW of Stargate's planned 9+ GW running in April ([Epoch AI](https://epoch.ai/blog/openai-stargate-where-the-us-sites-stand)). Optical transport vendors are quoting deliveries into 2028 ([IEEE ComSoc on Dell'Oro](https://techblog.comsoc.org/category/optical-transport-market/)).
+Spending isn't what's slowing down in 2026. Delivery is. Business Insider put this year's capex for the largest spenders at \$803 to \$828 billion, with Alphabet and Amazon guiding 2027 higher ([Business Insider via Yahoo, Oct 2026](https://finance.yahoo.com/technology/ai/articles/ai-hyperscalers-expected-finish-spending-081101595.html)). But Currence counted about 16 GW scheduled to come online in 2026 with only about 5 GW under construction, and expects 30 to 50% of it to slip ([Network World, Jul 2026](https://www.networkworld.com/article/4201941/up-to-50-of-data-center-capacity-slated-for-2026-could-be-delayed.html)). Epoch found about 0.3 GW of Stargate's planned 9+ GW running in April ([Epoch AI](https://epoch.ai/blog/openai-stargate-where-the-us-sites-stand)). Optical transport vendors are quoting deliveries into 2028 ([IEEE ComSoc on Dell'Oro](https://techblog.comsoc.org/category/optical-transport-market/)).
 
 That reaches parallelism through the building. A rack-scale domain needs a site that can feed and liquid-cool 120 to 230 kW per rack: a GB200 NVL72 draws about 120 kW, Microsoft's Fairwater runs about 140 kW per rack ([Microsoft](https://blogs.microsoft.com/blog/2025/11/12/infinite-scale-the-architecture-behind-the-azure-ai-superfactory/)), and a Rubin NVL72 about 230 kW ([HPCwire](https://www.hpcwire.com/2026/04/20/inside-nvidias-silicon-photonics-roadmap/)). A leased hall or a smaller site that can't do that gets 8-GPU islands. Then large-MoE serving gets pushed toward the bulk-throughput or high-interactivity bands, with P/D and pipeline parallelism on RDMA. The building picks the tier, and the tier picks the parallelism. Optics shortages push the same way, toward designs that keep traffic on copper inside the rack or need no back-end. Smaller KV caches, from MLA and compressed attention like DeepSeek-V4's ([vLLM](https://vllm.ai/blog/2026-04-24-deepseek-v4)), help, because they make P/D across racks cheaper.
 

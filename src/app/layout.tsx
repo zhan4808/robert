@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "katex/dist/katex.min.css";
+import { Analytics } from "@vercel/analytics/next";
 import { ThemeProvider } from "next-themes";
 import { AUTHOR, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE_TEMPLATE, SITE_URL } from "../lib/site";
 import JsonLd from "./components/json-ld";
@@ -63,6 +64,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="theme">
                     {children}
                 </ThemeProvider>
+                {/* Vercel Web Analytics: page views, referrers and countries, no cookies. */}
+                <Analytics />
             </body>
         </html>
     );

@@ -25,6 +25,8 @@ export function hash3(x: number, y: number, z: number) {
     return (h >>> 0) / 4294967296;
 }
 
+import { bodyHalfWidth } from "./shape";
+
 export type Box = { left: number; top: number; right: number; bottom: number };
 
 export type Variety = "kohaku" | "sanke" | "tancho";
@@ -146,6 +148,10 @@ export const PELLET_SINK = 9;
 const THROW_RADIUS = 34;
 const STARTLE_SPEED = 1100;
 const MAX_PELLETS = 24;
+/** How far inside the bank a koi's side has to stay, in px: about half a shoreline tile, so no part of it is cut off. */
+const BANK_PAD = 7;
+/** Pellets stay this far inside the bank, so a koi can reach every one without touching it. */
+const PELLET_PAD = 14;
 
 /**
  * How a pond is stocked: koi size relative to the default, how many, and optionally the pond's outline as a signed
@@ -231,6 +237,8 @@ export class World {
 
     /** A loose handful thrown at (x, y): each pellet lands a beat apart with its own splash, then drifts and sinks. */
     feed(x: number, y: number) {
+        // Food thrown on the bank stays there.
+        if (this.stocking.outline && this.bank(x, y).d > -PELLET_PAD) return;
         this.lastFeed = this.time;
         this.ripples.push({ x, y, born: this.time, strength: 0.35 });
         // A full pond takes no more food, rather than dropping old pellets out from under koi already going for them.
@@ -239,9 +247,10 @@ export class World {
             const a = rand(0, TAU);
             const r = Math.sqrt(Math.random()) * THROW_RADIUS;
             const drift = rand(2, 6);
+            const p = this.inWater(x + Math.cos(a) * r * 1.3, y + Math.sin(a) * r, PELLET_PAD);
             this.pellets.push({
-                x: x + Math.cos(a) * r * 1.3,
-                y: y + Math.sin(a) * r,
+                x: p.x,
+                y: p.y,
                 born: this.time,
                 landAt: rand(0.15, 0.45),
                 landed: false,
@@ -273,6 +282,14 @@ export class World {
             p.vy *= damp;
             p.x += p.vx * dt;
             p.y += p.vy * dt;
+            if (this.stocking.outline && this.bank(p.x, p.y).d > -PELLET_PAD) {
+                // Drifted into the bank: it stops there.
+                const q = this.inWater(p.x, p.y, PELLET_PAD);
+                p.x = q.x;
+                p.y = q.y;
+                p.vx = 0;
+                p.vy = 0;
+            }
         }
         this.ripples = this.ripples.filter((r) => t - r.born < rippleLife(r));
         this.bites = this.bites.filter((b) => t - b.born < BITE_LIFE);
@@ -309,6 +326,7 @@ export class World {
         let chasing = false;
         let curious = false;
         let closing = 0;
+        let foodD = Infinity;
         if (fleeing) {
             const ox = hx - k.fleeX;
             const oy = hy - k.fleeY;
@@ -322,6 +340,7 @@ export class World {
             dx += (tx / d) * 3;
             dy += (ty / d) * 3;
             chasing = true;
+            foodD = d;
             closing = clamp(1 - d / (L * 1.2), 0, 1);
         } else if (pointer.active) {
             const tx = pointer.x - hx;
@@ -367,25 +386,38 @@ export class World {
         dx += push.x * (chasing || curious ? 0.5 : 1.8);
         dy += push.y * (chasing || curious ? 0.5 : 1.8);
 
-        // Let the body slip off-screen now and then, but always turn back.
-        const outline = this.stocking.outline;
-        const over = outline ? outline(hx, hy) + L * 0.15 : Math.max(-hx, hx - W, -hy, hy - H);
-        if (over > -L * 0.25) {
-            const w = clamp((over + L * 0.25) / (L * 0.5), 0, 1) * 3.5;
-            const toX = W / 2 - hx;
-            const toY = H / 2 - hy;
-            const d = Math.hypot(toX, toY) || 1;
-            dx += (toX / d) * w;
-            dy += (toY / d) * w;
+        if (this.stocking.outline) {
+            // A pond has banks: look a little ahead along the heading and turn along the bank before reaching it.
+            // A koi closing on food only looks as far as the food, so a pellet near the bank doesn't fend it off.
+            const ahead = Math.min(L * 0.5, foodD);
+            const e = this.bank(hx + Math.cos(k.heading) * ahead, hy + Math.sin(k.heading) * ahead);
+            const over = e.d + L * (0.14 + 0.25) + BANK_PAD;
+            if (over > 0) {
+                const w = clamp(over / (L * 0.45), 0, 1) * (chasing ? 2.4 : 3.5);
+                dx -= e.nx * w;
+                dy -= e.ny * w;
+            }
+        } else {
+            // Let the body slip off-screen now and then, but always turn back.
+            const over = Math.max(-hx, hx - W, -hy, hy - H);
+            if (over > -L * 0.25) {
+                const w = clamp((over + L * 0.25) / (L * 0.5), 0, 1) * 3.5;
+                const toX = W / 2 - hx;
+                const toY = H / 2 - hy;
+                const d = Math.hypot(toX, toY) || 1;
+                dx += (toX / d) * w;
+                dy += (toY / d) * w;
+            }
         }
 
         const desired = Math.atan2(dy, dx);
         // Long bodies can't pivot on the spot: the turning circle grows with length.
         const agility =
             (1 + k.rush * 0.6) *
-            Math.min(fleeing ? 3 : chasing ? 1.9 + closing : curious ? 1.2 : 0.7, (k.speed / L) * 4);
+            Math.min(fleeing ? 3 : chasing ? 1.9 + closing : curious ? 1.2 : 0.7, (k.speed / L) * (chasing ? 6 : 4));
         const maxTurn = agility * dt;
-        const turned = clamp(angleDiff(k.heading, desired), -maxTurn, maxTurn);
+        // Ease toward the new heading rather than snapping, so competing pulls (food, bank, other koi) don't twitch it.
+        const turned = clamp(angleDiff(k.heading, desired) * Math.min(1, 5 * dt), -maxTurn, maxTurn);
         k.heading += turned;
         k.turn += (turned / dt - k.turn) * Math.min(1, dt * 3);
 
@@ -410,7 +442,7 @@ export class World {
             (fleeing
                 ? cruise * 3.2
                 : chasing
-                  ? cruise * (1.9 + closing)
+                  ? cruise * (1.25 + 1.35 * clamp(foodD / (L * 1.5), 0, 1))
                   : bursting
                     ? cruise * (curious ? 1.6 : 1.35)
                     : cruise * 0.45);
@@ -442,6 +474,8 @@ export class World {
             prevAngle = angle;
         }
 
+        if (this.stocking.outline) this.keepInWater(k);
+
         const mouthR = L * 0.08 + 6;
         const before = this.pellets.length;
         this.pellets = this.pellets.filter(
@@ -454,6 +488,58 @@ export class World {
         } else if (time > k.nextSurface) {
             this.ripples.push({ x: nodes[0], y: nodes[1], born: time, strength: 0.3 });
             k.nextSurface = time + rand(8, 20);
+        }
+    }
+
+    /**
+     * The bank at (x, y): signed distance in px (negative in the water) and the outward normal. The outline is a scaled
+     * polar distance, not a true one, so its gradient converts it to px and gives the direction to push along.
+     */
+    private bank(x: number, y: number) {
+        const outline = this.stocking.outline!;
+        // A wide step: the outline is polar, so its gradient is noisy within a few px of the pond's centre.
+        const h = 6;
+        const gx = (outline(x + h, y) - outline(x - h, y)) / (2 * h);
+        const gy = (outline(x, y + h) - outline(x, y - h)) / (2 * h);
+        const g = Math.hypot(gx, gy) || 1;
+        return { d: outline(x, y) / g, nx: gx / g, ny: gy / g };
+    }
+
+    /** (x, y) moved straight in from the bank until it is at least `pad` px inside the water. */
+    private inWater(x: number, y: number, pad: number) {
+        for (let i = 0; i < 3; i++) {
+            const e = this.bank(x, y);
+            if (e.d <= -pad) break;
+            x -= e.nx * (e.d + pad);
+            y -= e.ny * (e.d + pad);
+        }
+        return { x, y };
+    }
+
+    /**
+     * Steering keeps koi off the bank, and this makes sure of it: any part of the body that would cross it is moved
+     * back in, so a koi's side can touch the bank but never pass under it. A head pressed against it slides along it.
+     */
+    private keepInWater(k: Koi) {
+        const nodes = k.nodes;
+        const L = k.length;
+        for (let n = 0; n < KOI_NODES; n++) {
+            const s = n / (KOI_NODES - 1);
+            const need = (s <= 0.74 ? bodyHalfWidth(s) : 0.05) * L + BANK_PAD;
+            let e = this.bank(nodes[n * 2], nodes[n * 2 + 1]);
+            if (e.d <= -need) continue;
+            // The outline isn't a true distance, so one push can land a little short; a second one settles it.
+            for (let i = 0; i < 2 && e.d > -need; i++) {
+                nodes[n * 2] -= e.nx * (e.d + need);
+                nodes[n * 2 + 1] -= e.ny * (e.d + need);
+                e = this.bank(nodes[n * 2], nodes[n * 2 + 1]);
+            }
+            if (n === 0) {
+                const hx = Math.cos(k.heading);
+                const hy = Math.sin(k.heading);
+                const out = hx * e.nx + hy * e.ny;
+                if (out > 0) k.heading = Math.atan2(hy - out * e.ny, hx - out * e.nx);
+            }
         }
     }
 

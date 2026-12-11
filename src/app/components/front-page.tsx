@@ -13,30 +13,23 @@ export default function FrontPage() {
             <h1 className="font-serif text-display font-normal">Robert Zhang</h1>
             <div className="cited-prose flex flex-col gap-4 text-body leading-body text-prose [text-wrap:pretty]">
                 <p>
-                    I&apos;m finishing electrical engineering at <Cited source="purdue">Purdue</Cited>. I spent the past
-                    six months at <Cited source="astera">Astera Labs</Cited> working on scale-up fabrics for MoE
-                    inference and agents for physical design, and{" "}
+                    I just wrapped up six months at <Cited source="astera">Astera Labs</Cited> working on scale-up
+                    fabrics for MoE inference and agents for physical design, and{" "}
                     <Link href="/blog/tp-without-nvlink" className="ink-link">
                         wrote about
                     </Link>{" "}
-                    some of it.
+                    some of it. Now I&apos;m finishing up electrical engineering at{" "}
+                    <Cited source="purdue">Purdue</Cited>.
                 </p>
                 <p>
-                    My past work includes ML-driven memory optimization at <Cited source="sandisk">SanDisk</Cited>,{" "}
-                    <Link href="/projects/atalla-kernels" className="ink-link">
-                        FlashAttention kernels
-                    </Link>{" "}
-                    for a custom AI accelerator at <Cited source="socet">SoCET</Cited>,{" "}
-                    <Link href="/projects/mla-profiling" className="ink-link">
-                        profiling MLA
-                    </Link>{" "}
-                    on H100s, taping out a small chip at <Cited source="stars">STARS</Cited>, and research at{" "}
-                    <Cited source="labs">Stanford and IBM</Cited> in high school. I was also a fellow at{" "}
+                    My past work includes systems software for our AI accelerator at <Cited source="socet">SoCET</Cited>
+                    , ML trim optimization at <Cited source="sandisk">SanDisk</Cited>, doing MLA and quantization
+                    experiments, and <Cited source="labs">a couple research labs</Cited>. I was also a fellow at{" "}
                     <Cited source="comma">Comma Capital</Cited>.
                 </p>
                 <p>
-                    Outside of that I&apos;m usually on a road bike or a trail, food crawling, or watching too much
-                    football (Liverpool, and Madrid over Barça). I also play tennis and{" "}
+                    Outside of that I&apos;m usually out and about in nature, food crawling, or watching too many
+                    sports. I try to slow down and{" "}
                     <Link href="/gallery" className="ink-link">
                         take photos
                     </Link>{" "}

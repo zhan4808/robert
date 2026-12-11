@@ -10,6 +10,7 @@ import {
     L2Flip,
     LatencyLadder,
     LayoutMap,
+    RackCost,
     ScaleUpTrends,
     ShareChart,
 } from "./charts";
@@ -44,6 +45,9 @@ const DIAGRAMS: Record<string, ComponentType> = {
     "kv-paths": sketches.KvPaths,
     "l2-flip": L2Flip,
     "baseline-speedup": BaselineSpeedup,
+    "network-tiers": sketches.NetworkTiers,
+    "serving-flow": sketches.ServingFlow,
+    "rack-cost": RackCost,
 };
 
 /**

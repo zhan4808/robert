@@ -717,7 +717,7 @@ export function InteractivityBand() {
                     <circle cx={X(v)} cy={Y(r)} r={4} fill={TONE.orange} />
                     <Txt
                         x={v === 25 ? X(v) : v === 100 || v === 250 ? X(v) - 8 : X(v) + 8}
-                        y={v === 25 ? Y(r) + 22 : Y(r) - 7}
+                        y={v === 25 || v === 250 ? Y(r) + 22 : Y(r) - 7}
                         anchor={v === 25 ? "middle" : v === 100 || v === 250 ? "end" : "start"}
                         tone="orange"
                         size={11}
@@ -859,6 +859,91 @@ export function BaselineSpeedup() {
                             <circle key={i} cx={x} cy={y} r={3.5} fill={TONE[tone]} />
                         ))}
                         <Txt x={last[0] + 10} y={last[1] + 4} tone={tone} size={11} weight={600}>
+                            {label}
+                        </Txt>
+                    </g>
+                );
+            })}
+        </Canvas>
+    );
+}
+
+/** Rack-scale cost per token relative to 8-GPU nodes across interactivity, at three price premiums (InferenceX, May 2026). */
+export function RackCost() {
+    const pts: [number, number][] = [
+        [25, 1.15],
+        [45, 1.15],
+        [60, 1.2],
+        [75, 1.35],
+        [90, 1.73],
+        [100, 2.23],
+        [125, 4.39],
+        [150, 3.3],
+        [175, 1.93],
+        [200, 1.3],
+        [225, 1.09],
+        [250, 0.97],
+        [275, 0.82],
+    ];
+    const premiums: [number, string, Tone][] = [
+        [2.21 / 1.95, "13% premium", "blue"],
+        [1.3, "30%", "orange"],
+        [1.5, "50%", "purple"],
+    ];
+    const x0 = 64;
+    const x1 = W - 96;
+    const y0 = 20;
+    const y1 = 214;
+    const X = (v: number) => x0 + (v / 300) * (x1 - x0);
+    const Y = (c: number) => y1 - (c / 2) * (y1 - y0);
+    return (
+        <Canvas
+            w={W}
+            h={266}
+            title="Rack-scale cost per token relative to 8-GPU nodes, by interactivity and price premium"
+        >
+            <rect x={x0} y={Y(1)} width={x1 - x0} height={y1 - Y(1)} fill={wash("green", 8)} />
+            <Txt x={x0 + 6} y={y1 - 8} tone="green" size={10.5} weight={600}>
+                below the line, the rack is cheaper per token
+            </Txt>
+            {[0, 0.5, 1, 1.5, 2].map((c) => (
+                <g key={c}>
+                    <line
+                        x1={x0}
+                        x2={x1}
+                        y1={Y(c)}
+                        y2={Y(c)}
+                        stroke={c === 1 ? TONE.ink : AXIS}
+                        strokeDasharray={c === 1 ? "5 4" : undefined}
+                    />
+                    <Txt x={x0 - 8} y={Y(c) + 4} anchor="end">
+                        {`${c}x`}
+                    </Txt>
+                </g>
+            ))}
+            {[0, 50, 100, 150, 200, 250, 300].map((v) => (
+                <Txt key={v} x={X(v)} y={y1 + 20} anchor="middle">
+                    {String(v)}
+                </Txt>
+            ))}
+            <Txt x={(x0 + x1) / 2} y={y1 + 42} anchor="middle">
+                tokens/s per user
+            </Txt>
+            {premiums.map(([p, label, tone]) => {
+                const line = pts.map(([v, r]) => [X(v), Y(Math.min(2, p / r))] as const);
+                const last = line[line.length - 1];
+                return (
+                    <g key={label}>
+                        <polyline
+                            points={line.map(([x, y]) => `${x},${y}`).join(" ")}
+                            fill="none"
+                            stroke={TONE[tone]}
+                            strokeWidth={2.2}
+                        />
+                        {line.map(([x, y], k) => (
+                            <circle key={k} cx={x} cy={y} r={2.8} fill={TONE[tone]} />
+                        ))}
+                        <Txt x={last[0] + 8} y={last[1] + 4} tone={tone} size={11} weight={600}>
                             {label}
                         </Txt>
                     </g>

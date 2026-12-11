@@ -1,0 +1,131 @@
+---
+title: "Parallelism or Network First? Start With the SLO"
+shortTitle: Parallelism or network first
+subtitle: "how serving parallelism and the network hierarchy shape each other, and why the building is starting to decide for you"
+date: December 2026
+year: 2026
+order: -8
+kind: technical
+---
+
+<Note title="summary">
+- Decide the per-user speed you need first, then the parallelism, then the network. Each parallelism option has a floor tier set by its most latency-critical traffic.
+- The scale-up domain caps tensor parallelism's useful width and cheap decode expert parallelism, so a team that inherits its hardware runs that order backwards.
+- A rack-scale domain's value isn't monotonic in the SLO. On one DeepSeek-R1 benchmark it's cheaper per token only up to about 215 tokens/s per user at a 13% price premium, and only between about 70 and 200 at 30%.
+- Network capex is roughly 15 to 18% of cluster cost, so it moves cost per token by single digits. Network-limited throughput moves it by up to 4x.
+- Power, cooling and optics lead times now decide which tier many sites get. Inference crosses sites only one request at a time.
+</Note>
+
+In [my last post](/blog/what-inference-asks-of-scale-up) I argued that inference asks three different things of a scale-up network. The follow-up is a planning question. When you deploy a model, do you choose the parallelism and buy the network to fit, or does the network you have decide the parallelism?
+
+My answer: decide the per-user speed you need first, then the parallelism, then the network. Two things make that less obvious than it sounds. A bigger network tier isn't worth more at every speed, so "buy the biggest domain" fails in a way you can put a number on. And in 2026 a lot of operators don't get to run the order at all, because power and cooling decide what kind of network a site can have before anyone picks a model.
+
+Same disclosure as before: I interned at Astera Labs until November 2026 and have accepted an offer to go back full-time. These are my views, built from public sources and my own published measurements, not Astera's or any other company's.
+
+## Every parallelism option is a traffic pattern
+
+Each way of splitting a model puts a specific kind of traffic on the network, and the most latency-critical part of that traffic decides the slowest tier it can live on:
+
+| Option | What crosses the network | Slowest tier that works | Wins when |
+|---|---|---|---|
+| Independent replicas | nothing per token (weights when scaling up) | front-end | the model fits the smallest group that meets the per-token target |
+| Tensor parallelism (TP) | two all-reduces per layer, 128 KB to 1 MB in decode | scale-up domain | small batches, tight per-token latency |
+| Expert parallelism (EP) with data-parallel attention | dispatch and combine per MoE layer, about 120 all-to-alls per forward step for DeepSeek-R1 | RDMA at bulk throughput, scale-up for interactive decode | batch of about 32 (TP attention) to 128+ (data-parallel attention) per 8-GPU node |
+| Pipeline parallelism (PP) | activations at stage boundaries | scale-out RDMA | the model doesn't fit one domain, throughput targets |
+| Prefill context parallelism (ring attention) | KV blocks around a ring | RDMA, even TCP at small scale | prompts of 128K to 1M tokens |
+| Decode context parallelism (Helix) | one all-to-all per layer | scale-up domain | MLA models, inputs above 64K, small batches |
+| Prefill/decode disaggregation (P/D) | KV cache once per turn | scale-out RDMA | prefill-heavy traffic, models above about 10B, bursty load |
+| Attention-FFN disaggregation (AFD) | activations both ways per layer | RDMA with three or more micro-batches, scale-up with two | different hardware for the FFN pool |
+| Cross-site | whole requests and weights | data-center interconnect | pooling capacity across sites |
+
+That table is my synthesis of the serving stacks' documentation and recipes, not a published ranking. It isn't sorted by urgency. From most to least urgent: tensor parallelism blocks every layer of every token, expert parallelism blocks every MoE layer unless a fast fabric hides it, AFD and Helix move data every layer but can be pipelined, pipeline parallelism crosses once per stage, P/D once per turn, and replicas never.
+
+Here's the hierarchy those options land on:
+
+<Diagram name="network-tiers" caption="The serving network hierarchy as of December 2026, and what belongs on each tier. Scale-up runs from NVLink 5 at 0.9 TB/s each way to NVLink 6 at 1.5 or 1.8 TB/s (NVIDIA publishes both). Scale-out is 400G to 1.6T NICs, front-end is NVIDIA's GB300 reference design, and fiber adds about 5 µs per km." />
+
+## Three couplings tie them together
+
+**The domain caps how wide tensor parallelism is worth going.** Past the model's KV-head count, extra tensor-parallel shards still split the weights and can cut per-token latency, but each one holds a full copy of the KV cache, so concurrency stops growing ([Helix, arXiv 2507.07120](https://arxiv.org/abs/2507.07120)). Google avoided TP8 for Qwen3.5-397B on Ironwood because its two KV heads would have capped concurrency near 200 instead of 512 ([Google Developers Blog, Jul 2026](https://developers.googleblog.com/en/systems-engineering-playbook-optimizing-qwen-35-397b-moe-on-ironwood-tpu7x/)). MLA models effectively have one latent KV head, which is why DeepSeek-style serving moved to data-parallel attention ([LMSYS, May 2025](https://lmsys.org/blog/2025-05-05-large-scale-ep/)). And nobody runs tensor parallelism across an RDMA hop if they can avoid it. vLLM's default is TP inside a node and PP across nodes ([vLLM docs](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html)).
+
+**The domain caps cheap decode expert parallelism.** With roughly uniform routing, expert parallelism across N GPUs in domains of S sends about (N − S)/N of each GPU's expert traffic over scale-out: 87.5% for 64-way on 8-GPU nodes and none inside one NVL72 (my arithmetic, charted in the [last post](/blog/what-inference-asks-of-scale-up)). That traffic drops from NVLink's 900 GB/s per direction to about 50 GB/s on a 400G NIC. Wide expert parallelism over RDMA still works at bulk throughput. DeepSeek ran decode at 144-way across 8-GPU nodes over InfiniBand ([DeepSeek, Feb 2025](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md)). It just can't hit interactive speeds that way.
+
+**P/D needs RDMA. Pipeline and prefill context parallelism are more forgiving.** NVIDIA's Dynamo guide puts TCP at 200 to 500x slower for KV handoff, about 98 s time to first token against 200 to 500 ms over RDMA, with no model or prompt length given ([Dynamo docs](https://docs.nvidia.com/dynamo/kubernetes-deployment/operate/disagg-communication)). The arithmetic shows why: DeepSeek-R1's FP8 KV is about 35 KB per token, so a 32K-token prompt hands off about 1.15 GB, which is 11.5 GB/s if it has to land in 100 ms (my arithmetic on [LMSYS's figure](https://www.lmsys.org/blog/2026-02-19-gb300-longctx)). Meanwhile Meta's ring-attention prefill on Llama 3 405B scaled about the same over TCP as over RDMA in tests up to 4 nodes, and over RDMA it reached 1M tokens across 16 nodes in 77 s ([arXiv 2411.01783](https://arxiv.org/abs/2411.01783)).
+
+One consequence is easy to miss. Prefill pools need RDMA, not a rack. Only the decode share of a disaggregated fleet ever needs rack-scale bandwidth.
+
+Those couplings run both ways. If you're buying hardware, you pick the parallelism and buy the domain it needs, and since a fabric outlives two or three model generations, you're really buying for the mix of bands you expect over its life. If you're renting or inheriting hardware, the domain size is fixed and it picks your parallelism. Either way, the first network question is how many GPUs share one load/store domain, and the second is whether RDMA connects the domains.
+
+## The SLO decides whether a bigger tier pays
+
+The cleanest public data on network tier against service level is SemiAnalysis's May 2026 InferenceX comparison of GB200 NVL72 and B200 HGX on DeepSeek-R1 (FP4, 1K in and 1K out, disaggregated with Dynamo and TensorRT-LLM on both) ([InferenceX, May 2026](https://inferencex.semianalysis.com/blog/gb200-nvl72-vs-b200-disagg-deepseek-r1-fp4-dynamo-trt)). The [last post](/blog/what-inference-asks-of-scale-up) showed the throughput ratio. What a buyer actually needs is cost per token, which depends on how much more the rack costs per GPU-hour:
+
+<Diagram name="rack-cost" caption="GB200 NVL72 cost per token divided by B200 HGX cost per token, from SemiAnalysis's iso-interactivity table (DeepSeek-R1 FP4, 1K/1K, measured May 22, 2026), at three price premiums per GPU-hour. 13% is SemiAnalysis's own assumption ($2.21 against $1.95). My arithmetic." />
+
+At SemiAnalysis's 13% premium, the rack costs about the same or less per token everywhere up to about 215 tokens/s per user, and about a quarter as much at 125. At a 30% premium it only pays between about 70 and 200, and at 50% between about 85 and 190. The shape comes from the recipes. In the middle band GB200 decode ran 32-way expert parallelism inside the rack, while B200 stayed at 8-way, which SemiAnalysis attributes to the all-to-all otherwise crossing RoCE. At bulk throughput both run moderate expert parallelism with big batches. Above about 200, decode batches are tiny and latency-bound, and a single 8-GPU node matches or beats the rack.
+
+Two caveats. GB200 and B200 differ in more than the network: power limits, Grace CPUs and memory differ too, so the 1.15x at bulk throughput may owe little to NVLink. And the band moves. SemiAnalysis's February run put the rack's advantage lower, at about 3x near 60 tokens/s per user ([SemiAnalysis, Feb 2026](https://newsletter.semianalysis.com/p/inferencex-v2-nvidia-blackwell-vs)), and their live comparison at 8K in and 1K out, in FP8 and interpolated between measured points, shows about 2.4x per GPU at 76 tokens/s per user, 3.6x at 120 and 1.09x at 164, where cost per token is about even ([InferenceX compare, retrieved Dec 2026](https://inferencex.semianalysis.com/compare/deepseek-r1-b200-vs-gb200)). Multi-token prediction also shifts every band edge, since it multiplies tokens per step by its acceptance length.
+
+So "buy the biggest domain" is wrong above about 200 tokens/s per user and whenever the premium climbs, and "8-GPU boxes are enough" is wrong in the middle band for big MoE models. The real case for 8-GPU nodes beyond that is power, availability and a smaller blast radius. The honest output of any planner is a cost-per-token curve for each fabric, not a single answer.
+
+## The decision rules I'd use
+
+<Diagram name="serving-flow" caption="A first pass, not a substitute for measuring. MoE band edges come from 2026 DeepSeek-class recipes on NVIDIA hardware at a 13% rack premium, and will move with models, software, multi-token prediction and price." />
+
+Some detail behind each branch:
+
+- **Small models: replicate, and consider P/D early.** NVIDIA's AIConfigurator example for Qwen3-32B FP8 on 8 H200s (4,000-token prompts, 500-token outputs) predicted 322.7 tokens/s per GPU for two TP4 replicas, 293.9 for four TP2s and 208.9 for one TP8. Its top pick, though, was disaggregated at 446.9, 1.38x higher, and that needs RDMA (vendor tool output, [AIConfigurator docs](https://docs.nvidia.com/dynamo/v1.2.1/user-guides/disaggregated-serving/sizing-with-ai-configurator)). Replicas also need enough front-end bandwidth to load hundreds of gigabytes of weights when they scale up.
+- **Big dense models: TP in the node, PP across nodes.** On Llama 3.1 405B within one 8-GPU H200 node, NVIDIA measured TP at 56 tokens/s against 10 for PP at concurrency 1, and PP at 764 against 506 for TP at maximum throughput (vendor claim, [NVIDIA](https://developer.nvidia.com/blog/boosting-llama-3-1-405b-throughput-by-another-1-5x-on-nvidia-h200-tensor-core-gpus-and-nvlink-switch)). Tensor parallelism buys latency and pipeline parallelism buys throughput, and only pipeline parallelism tolerates crossing nodes.
+- **Large MoE: pick the band first.** At maximum throughput the official TensorRT-LLM recipe is data-parallel attention with 8-way expert parallelism on one node. For minimum latency it's TP8 with small expert parallelism and multi-token prediction, reaching 274.7 tokens/s per user on B200 (vendor claim, [TensorRT-LLM](https://nvidia.github.io/TensorRT-LLM/1.4.0rc4/blogs/Best_perf_practice_on_DeepSeek-R1_in_TensorRT-LLM.html)). Wide expert parallelism inside a rack is for the middle band.
+- **Plan for 64, not 72.** A failed NVL72 tray takes down about four GPUs with no hot swap inside the domain ([SemiAnalysis ClusterMAX 3.0](https://newsletter.semianalysis.com/p/clustermax-30-the-industry-standard)), and Meta's Prometheus cluster runs 64 active GPUs per NVL72 rack with 8 spares ([Meta Engineering, Oct 2026](https://engineering.fb.com/2026/10/19/data-center-engineering/inside-prometheus-meta-gigawatt-scale-supercluster/)). That's a training cluster, but the arithmetic carries over.
+- **Agentic traffic: aggregate and route.** Dynamo's Kimi-K2.6 recipe, validated at 70% and 90% prefix-cache reuse (the agentic trace has 64K-token prompts), runs aggregated replicas with KV-aware routing ([Dynamo recipe](https://docs.nvidia.com/dynamo/v1.7.1/recipes/kimi-k2-6)). It doesn't test disaggregation, so where P/D starts to pay for cache misses is my inference.
+- **Attention-FFN disaggregation is a provisioning choice.** On a homogeneous NVL72, FastAFD measured it at 0.99 to 1.17x against well-tuned wide expert parallelism ([FastAFD, arXiv 2611.07149](https://arxiv.org/pdf/2611.07149)). It earns its keep when the FFN pool is different, cheaper or faster hardware.
+
+One thing none of these rules prices: tail latency. InferenceX measures one model at steady state, and KV bursts that share NICs with cross-domain expert traffic can inflate p99 in ways no public benchmark shows.
+
+## What I saw without NVLink
+
+Almost all of the public evidence above compares NVIDIA rack-scale systems with NVIDIA 8-GPU nodes. There's very little public data on boxes with no NVLink at all, and that's where [my own series](/blog/tp-without-nvlink) sits. The couplings held there too, just with a smaller and weaker domain:
+
+- On PCIe boxes joined by Ethernet, two independent TP8 replicas beat one TP16 group at every concurrency we tried, because nothing crossed the network per step ([part 3](/blog/pcie-vs-ethernet-scale-up)). Same rule as above: keep tensor parallelism inside the domain.
+- Over a PCIe switch fabric between the boxes, the domain effectively grew. TP16 beat a single box from medium load and gave the best per-user speed we measured on that rack (same post).
+- For a long-context MLA model, KV-cache capacity mattered more than either fabric, and two pipeline stages with TP8 each beat TP16 by more than any fabric difference (same post). KV capacity is a constraint the decision flow above only gets at through "does it fit."
+
+## The network bill isn't where the cost is
+
+SemiAnalysis estimates network capex at about 15% of a GB300 NVL72 cluster's cost with three switch layers and 18% with four, and about 9% of its power, with optics making up 60% of the networking cost ([SemiAnalysis, CPO report](https://newsletter.semianalysis.com/p/co-packaged-optics-cpo-book-scaling)). The public summary doesn't say whether the NVLink switches are counted. In the same analysis, co-packaged optics cut networking cost by 31 to 46% but total cluster cost by only 3 to 7%.
+
+Cost per million tokens is dollars per GPU-hour divided by (tokens/s per GPU × 0.0036) ([InferenceX TCO](https://inferencex.semianalysis.com/glossary/total-cost-of-ownership)). Network capex, including any scale-up premium, sits in the numerator. Network-limited throughput sits in the denominator, where the chart above swings by about 4x. So the question that matters isn't dollars per Gbps. It's whether the fabric can carry the critical collective at your target speed.
+
+The tiers step down by about 9x, then 4x. On GB300, 900 GB/s per direction of NVLink against an 800G NIC is about 9:1, and the NIC against each GPU's share of the front-end in NVIDIA's reference design is about 4:1 (my arithmetic on [NVIDIA's reference architecture](https://docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/network-logical-architecture.html)). No vendor publishes an inference-specific back-end design with different oversubscription. The closest data point is SemiAnalysis's 2024 H100 analysis, where a 2:1 oversubscribed back-end cut back-end network cost by about 32% against NVIDIA's reference ([SemiAnalysis, Oct 2024](https://newsletter.semianalysis.com/p/ai-neocloud-playbook-and-anatomy)). If a fleet serves aggregated replicas, it may not need much of a back-end at all.
+
+## When the building picks the tier
+
+Spending isn't what's slowing down in 2026. Delivery is. Business Insider put this year's capex for the largest spenders at $803 to $828 billion, with Alphabet and Amazon guiding 2027 higher ([Business Insider via Yahoo, Oct 2026](https://finance.yahoo.com/technology/ai/articles/ai-hyperscalers-expected-finish-spending-081101595.html)). But Currence counted about 16 GW scheduled to come online in 2026 with only about 5 GW under construction, and expects 30 to 50% of it to slip ([Network World, Jul 2026](https://www.networkworld.com/article/4201941/up-to-50-of-data-center-capacity-slated-for-2026-could-be-delayed.html)). Epoch found about 0.3 GW of Stargate's planned 9+ GW running in April ([Epoch AI](https://epoch.ai/blog/openai-stargate-where-the-us-sites-stand)). Optical transport vendors are quoting deliveries into 2028 ([IEEE ComSoc on Dell'Oro](https://techblog.comsoc.org/category/optical-transport-market/)).
+
+That reaches parallelism through the building. A rack-scale domain needs a site that can feed and liquid-cool 120 to 230 kW per rack: a GB200 NVL72 draws about 120 kW, Microsoft's Fairwater runs about 140 kW per rack ([Microsoft](https://blogs.microsoft.com/blog/2025/11/12/infinite-scale-the-architecture-behind-the-azure-ai-superfactory/)), and a Rubin NVL72 about 230 kW ([HPCwire](https://www.hpcwire.com/2026/04/20/inside-nvidias-silicon-photonics-roadmap/)). A leased hall or a smaller site that can't do that gets 8-GPU islands. Then large-MoE serving gets pushed toward the bulk-throughput or high-interactivity bands, with P/D and pipeline parallelism on RDMA. The building picks the tier, and the tier picks the parallelism. Optics shortages push the same way, toward designs that keep traffic on copper inside the rack or need no back-end. Smaller KV caches, from MLA and compressed attention like DeepSeek-V4's ([vLLM](https://vllm.ai/blog/2026-04-24-deepseek-v4)), help, because they make P/D across racks cheaper.
+
+Fragmented sites also raise the value of links between them. Meta's one fully described deployment connects buildings 2 to over 100 km apart on Arista 7800 chassis with Broadcom Jericho3 silicon and 800G-ZR coherent optics, at multiple petabits per second per region pair ([Meta Engineering, Oct 2026](https://engineering.fb.com/2026/10/19/data-center-engineering/inside-prometheus-meta-gigawatt-scale-supercluster/)). Broadcom's Jericho4 and Cisco's 8223 are pitched at 100 km and 1,000 km, and NVIDIA's Spectrum-XGS is the challenger, publicly tested only at 10 km ([NVIDIA](https://developer.nvidia.com/blog/how-to-connect-distributed-data-centers-into-large-ai-factories-with-scale-across-networking/)). These are vendor claims with no named scale-across deployments yet. On the optical side, Ciena leads coherent transport, and Ciena and Nokia hold over 85% of open line systems ([IEEE ComSoc on Dell'Oro](https://techblog.comsoc.org/category/optical-transport-market/)). On my reading that market has incumbents, Broadcom silicon in Arista chassis and Ciena optics, though no public share data isolates scale-across spending. Training already uses these links: Meta runs data-parallel replicas across buildings at over 85% goodput, and Google's Streaming DiLoCo cuts the bandwidth needed further ([Google](https://developers.googleblog.com/distributed-llm-training-across-metros-streaming-diloco-in-maxtext/)).
+
+Inference crosses them one request at a time. Amazon Bedrock's global cross-region profiles route requests to any supported region, at about 10% less than geographic cross-region profiles ([AWS docs](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html)). Splitting a single request across sites is still research. Moonshot and Tsinghua's Prefill-as-a-Service ships KV from a remote prefill cluster over ordinary Ethernet, but found full-attention models infeasible: a 512-GPU prefill cluster at 32K tokens would need 2.1 to 3.8 Tbps of egress. A hybrid-attention model needed about 170 Gbps ([arXiv 2604.15039](https://arxiv.org/html/2604.15039)). My read is that per-token parallelism stays inside one building, since 10 km of fiber adds about 50 µs each way, nearly three times an entire in-rack MoE round trip (my arithmetic). Scale-across changes where replicas sit and how requests route, not how a model is split.
+
+## What a planner would need
+
+Several public tools get part of the way there:
+
+- **Sail Research's htdym** is the closest to the question. It searches pipeline, tensor, data-parallel attention and expert parallelism, places the resulting collectives on interconnect axes, and ranks configurations by tokens per dollar or per kilowatt. But it models each network tier as a bandwidth, a latency and a domain size, caps scale-out at 8 nodes, models NVL72 as a 64-chip domain with no scale-out tier, and doesn't price KV transfer ([htdym site code, Dec 2026](https://htdym.sailresearch.com/), [Sail blog](https://www.sailresearch.com/blog/htdym)).
+- **NVIDIA's [AIConfigurator](https://github.com/ai-dynamo/aiconfigurator)** searches parallelism and aggregated against disaggregated serving for a latency target, from measured per-operation data. The network isn't an input. It comes with whichever system you pick, and NVIDIA's own example predicted 509 ms time to first token against 209 ms measured.
+- **[InferenceX](https://inferencex.semianalysis.com/about)** measures the real curves but never varies only the network, and **[CollectiveX](https://github.com/SemiAnalysisAI/InferenceX/tree/main/collectivex)** benchmarks MoE dispatch and combine only at 8 and 16 GPUs.
+- **Simulators** like Vidur model batching, and SimAI, Frontier and TokenSimV3 add disaggregation, with TokenSimV3 also modeling shared NIC bandwidth ([arXiv 2611.35704](https://arxiv.org/abs/2611.35704)). Their accuracy claims about each other differ by an order of magnitude.
+
+None of them has a catalog of network products, with scale-up type, domain size, small-message latency, NICs per GPU and switch tiers. None prices KV transfer and wide expert parallelism across those tiers, or the cost of a rack's blast radius, or has a multi-site layer. The bigger gap is data. Three public measurements would unlock a real planner: all-to-all and all-reduce latency against message size at 32 to 72 GPUs on rack-scale domains and on 8-GPU nodes with 4 and 8 NICs, KV-transfer latency against size for the main transfer libraries, and serving benchmarks that change only the network on identical GPUs. None exists publicly yet.
+
+## What I'd bet on
+
+1. **If anyone publishes it by the end of 2027, a full NVL72 will beat the same rack split into 8-GPU NVLink domains by at least 2x per GPU at 100 to 150 tokens/s per user, and by at most 1.3x at 50 or less.**
+2. **Through 2027, the fastest DeepSeek-class operating point on NVIDIA GPUs in InferenceX uses 8 or fewer decode GPUs.**
+3. **On InferenceX's 8K/1K DeepSeek-R1 comparison, the 8-GPU node's middle-band deficit against the rack falls from about 3.6x to under 2x by the end of 2027, on the same hardware generation.**
+
+The order I'd run it in is SLO, then parallelism, then network. But I'd check what the building can power before believing I get to choose.
+
+*Sources are linked inline. Vendor figures are claims, and arithmetic of mine says so. The InferenceX pages cited are on SemiAnalysis's InferenceX site, which currently carries a banner calling that deployment unofficial, so treat their exact values as provisional. I interned at Astera Labs until November 2026 and have accepted a full-time offer there. These are my views, not Astera's or any other company's.*

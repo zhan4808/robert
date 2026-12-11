@@ -758,3 +758,158 @@ export function KvPaths() {
         </Canvas>
     );
 }
+
+export function NetworkTiers() {
+    const s = new Sketch("tiers");
+    const rows: [string, string, string[], string[], Tone][] = [
+        [
+            "scale-up domain",
+            "one node to one rack, copper",
+            ["0.9 to 1.8 TB/s per GPU each way", "small collectives in about 2 to 20 µs"],
+            ["tensor parallelism, decode EP,", "decode context parallelism, AFD"],
+            "blue",
+        ],
+        [
+            "scale-out back-end",
+            "the building, optics, RDMA",
+            ["50 to 200 GB/s per GPU each way", "tens to hundreds of µs"],
+            ["prefill/decode KV handoff, PP,", "prefill CP, EP wider than the rack"],
+            "orange",
+        ],
+        [
+            "front-end and storage",
+            "the building, Ethernet",
+            ["about 25 GB/s per GPU", "not on the per-token path"],
+            ["requests, weights,", "KV offload and reload"],
+            "purple",
+        ],
+        [
+            "scale-across",
+            "other sites, 2 to 1,000 km",
+            ["800G per wave, nothing per token", "about 50 µs per 10 km, one way"],
+            ["request routing, weights,", "training across sites"],
+            "green",
+        ],
+    ];
+    s.text(30, 18, "tier", { size: 11, tone: "muted", weight: 600 });
+    s.text(262, 18, "bandwidth and latency", { size: 11, tone: "muted", weight: 600 });
+    s.text(492, 18, "what belongs there", { size: 11, tone: "muted", weight: 600 });
+    rows.forEach(([name, phys, bw, fit, t], i) => {
+        const y = 30 + i * 66;
+        s.rect(12, y, 696, 58, { tone: t, fill: "none", rough: 0.5 });
+        s.rect(12, y, 8, 58, { tone: t });
+        s.text(30, y + 24, name, { size: 13, weight: 700, tone: t });
+        s.text(30, y + 42, phys, { size: 10.5, tone: "muted" });
+        bw.forEach((l, j) => s.text(262, y + 24 + j * 16, l, { size: 11 }));
+        fit.forEach((l, j) => s.text(492, y + 24 + j * 16, l, { size: 11, tone: "ink" }));
+    });
+    s.text(360, 302, "per-GPU bandwidth steps down roughly 9 : 1 : 0.25 from scale-up to scale-out to front-end", {
+        anchor: "middle",
+        size: 12,
+        weight: 600,
+    });
+    return (
+        <Canvas w={W} h={314} title="The network hierarchy for serving, and which traffic belongs on each tier">
+            {s.els}
+        </Canvas>
+    );
+}
+
+export function ServingFlow() {
+    const s = new Sketch("flow");
+    const q = (x: number, y: number, w: number, lines: string[]) =>
+        s.box(x, y, w, 20 + lines.length * 14, lines, { tone: "ink", size: 11 });
+    const leaf = (x: number, y: number, w: number, lines: string[], t: Tone) =>
+        s.box(x, y, w, 20 + lines.length * 14, lines, { tone: t, size: 10.5 });
+    q(230, 6, 260, ["fix the SLO: tokens/s per user and", "time to first token"]);
+    s.arrow(360, 54, 360, 70, { tone: "muted" });
+    q(260, 70, 200, ["dense or mixture of experts?"]);
+    s.route(
+        [
+            [300, 104],
+            [300, 116],
+            [180, 116],
+            [180, 128],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(232, 112, "dense", { size: 10.5, tone: "muted" });
+    s.route(
+        [
+            [420, 104],
+            [420, 116],
+            [540, 116],
+            [540, 128],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(470, 112, "MoE", { size: 10.5, tone: "muted" });
+    q(40, 128, 280, ["weights + KV at your concurrency", "fit one 8-GPU node?"]);
+    s.route(
+        [
+            [110, 176],
+            [110, 196],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(118, 190, "yes", { size: 10.5, tone: "muted" });
+    s.route(
+        [
+            [250, 176],
+            [250, 196],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.text(258, 190, "no", { size: 10.5, tone: "muted" });
+    leaf(12, 196, 176, ["smallest TP group that", "meets the SLO, then", "replicas"], "green");
+    leaf(196, 196, 164, ["TP up to 8 in the node,", "PP across nodes, CP", "for 128K+ prompts"], "blue");
+    q(420, 128, 240, ["which interactivity band?"]);
+    s.route(
+        [
+            [460, 162],
+            [460, 180],
+            [430, 180],
+            [430, 196],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.route(
+        [
+            [540, 162],
+            [540, 196],
+        ],
+        { tone: "muted", head: true }
+    );
+    s.route(
+        [
+            [620, 162],
+            [620, 180],
+            [652, 180],
+            [652, 196],
+        ],
+        { tone: "muted", head: true }
+    );
+    leaf(372, 196, 112, ["under ~70:", "P/D, EP8 on", "8-GPU nodes"], "green");
+    leaf(488, 196, 112, ["~70 to ~200:", "P/D, wide EP in", "a rack domain"], "blue");
+    leaf(604, 196, 104, ["over ~200:", "one node, TP8,", "small EP, MTP"], "orange");
+    s.box(
+        12,
+        288,
+        348,
+        34,
+        ["high prefix-cache reuse: aggregated replicas", "with KV-aware routing, P/D only for misses"],
+        {
+            tone: "purple",
+            size: 10.5,
+        }
+    );
+    s.box(372, 288, 336, 34, ["domain already fixed (rented, inherited)?", "serve the bands it wins"], {
+        tone: "ink",
+        size: 10.5,
+    });
+    return (
+        <Canvas w={W} h={330} title="A first-pass decision flow for serving parallelism">
+            {s.els}
+        </Canvas>
+    );
+}

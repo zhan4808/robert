@@ -29,7 +29,7 @@ export const SOURCES: Record<string, Source> = {
         name: "Astera Labs",
         role: "Intern, Applied AI and Office of the CTO",
         dates: "May–Nov 2026",
-        summary: "LLM inference performance on PCIe and Ethernet scale-up: NCCL, vLLM, and the fabric underneath.",
+        summary: "Scale-up fabric performance for MoE inference (PCIe, Ethernet), and agents for physical design.",
         href: "https://www.asteralabs.com",
     },
     purdue: {

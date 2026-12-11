@@ -1,4 +1,4 @@
-import { bodyHalfWidth, classify, FLAG_BARBEL, FLAG_EYE, FLAG_FIN, type ShapeHit } from "./shape";
+import { bodyHalfWidth, classify, FLAG_BARBEL, FLAG_FIN, type ShapeHit } from "./shape";
 import {
     clamp,
     hash3,
@@ -100,6 +100,9 @@ const LIGHT: Palette = {
 // Dense glyphs etched into each skin tile, sparse where it catches the light.
 const TILE_GLYPHS = "t%SX8@#";
 const SUBSAMPLES = [0.25, 0.25, 0.75, 0.25, 0.25, 0.75, 0.75, 0.75];
+/** Where the eyes sit: this far down the body, and this far out from the spine as a share of the head's half-width. */
+const EYE_S = 0.08;
+const EYE_ACROSS = 0.65;
 
 // A line glyph that follows a direction in screen space, for fin rays and ripple rings.
 function lineGlyph(dx: number, dy: number) {
@@ -513,7 +516,6 @@ export class KoiRenderer {
                 const i = r * cols + c;
                 // Body-anchored key so each glyph rides along with the skin.
                 const key = (hash3(Math.round(s * 90), Math.round(v / (cw * 0.8)), k.id) * 4294967295) >>> 0;
-                const solid = centerHit && coverage >= 0.6;
 
                 let glyph = " ";
                 let rgb: Rgb = palette.fin;
@@ -524,14 +526,6 @@ export class KoiRenderer {
                     // Drawn along the whisker: forward from the mouth and angled out to its side.
                     glyph = lineGlyph(-tx - side * ty * 0.7, -ty + side * tx * 0.7);
                     rgb = shade(mix(palette.bg, palette.fin, 0.9), palette.ink + 0.3);
-                } else if (flag === FLAG_EYE && coverage >= 0.35) {
-                    // A solid dark eye with a bright catchlight, in both themes: the one detail that makes the
-                    // shape read as a fish at a glance, so it never fades with depth as much as the body does.
-                    tile = palette.eye;
-                    tileAlpha = Math.max(dim, 0.85);
-                    glyph = "•";
-                    rgb = [255, 255, 255];
-                    alpha = Math.max(dim, 0.9);
                 } else if (flag === FLAG_FIN) {
                     // Fins are a pale veil of tiles flecked with dots, so they never compete with the body.
                     tile = mix(palette.bg, palette.fin, 0.55);
@@ -591,6 +585,36 @@ export class KoiRenderer {
                 cellColor[i] = packRgb(rgb);
                 cellAlpha[i] = alpha;
             }
+        }
+        this.stampEyes(k, dim);
+    }
+
+    /**
+     * The eyes are smaller than a tile, so sampling them with the body made them blink in and out as the koi moved.
+     * Instead each eye is placed where it sits on the head and always fills the one tile under it: a solid dark eye
+     * with a bright catchlight, the one detail that makes the shape read as a fish, so it fades with depth less than
+     * the body does.
+     */
+    private stampEyes(k: Koi, dim: number) {
+        const { spine, arc, palette, cellGlyph, cellColor, cellAlpha, cellTile, cellTileAlpha } = this;
+        const at = EYE_S * this.arcTotal;
+        let n = 0;
+        while (n < KOI_NODES - 2 && arc[n + 1] < at) n++;
+        const len = arc[n + 1] - arc[n] || 1;
+        const u = clamp((at - arc[n]) / len, 0, 1);
+        const tx = (spine[(n + 1) * 2] - spine[n * 2]) / len;
+        const ty = (spine[(n + 1) * 2 + 1] - spine[n * 2 + 1]) / len;
+        const x = spine[n * 2] + tx * u * len;
+        const y = spine[n * 2 + 1] + ty * u * len;
+        const off = bodyHalfWidth(EYE_S) * k.length * EYE_ACROSS;
+        for (const side of [-1, 1]) {
+            const i = this.cellIndex(x - ty * off * side, y + tx * off * side);
+            if (i < 0) continue;
+            cellTile[i] = packRgb(palette.eye);
+            cellTileAlpha[i] = Math.max(dim, 0.85);
+            cellGlyph[i] = "•".charCodeAt(0);
+            cellColor[i] = packRgb([255, 255, 255]);
+            cellAlpha[i] = Math.max(dim, 0.9);
         }
     }
 

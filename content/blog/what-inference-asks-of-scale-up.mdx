@@ -19,7 +19,7 @@ The argument about scale-up networks mostly happens in two units: nanoseconds pe
 
 I spent the fall measuring LLM inference on GPUs without NVLink ([a four-part series](/blog/tp-without-nvlink)), and since then I've read most of what was published this year on how inference uses the fabric. My conclusion is that inference asks three different things of a scale-up network, and they pull in different directions. Small decode collectives want low fixed latency, and almost none of it is in the wire. Mixture-of-experts serving wants a domain bigger than one node, and it's the inference workload that pays for one. KV-cache handoff barely touches scale-up at all.
 
-A disclosure before the details: I interned at Astera Labs until November 2026, and I've accepted an offer to go back full-time. Astera sells PCIe and scale-up switches, retimers, cable modules and CXL memory controllers, so it has a stake in most of what follows. That doesn't make this Astera's view. It's my own read of public information and of measurements I've already published with permission, and it isn't tied to any one company's position.
+A disclosure before the details: I interned at Astera Labs until November 2026. Astera sells PCIe and scale-up switches, retimers, cable modules and CXL memory controllers, so it has a stake in most of what follows. That doesn't make this Astera's view. It's my own read of public information and of measurements I've already published with permission, and it isn't tied to any one company's position.
 
 ## Three workloads, three different asks
 
@@ -186,4 +186,4 @@ And the measurement I'm watching for: any non-NVLink fabric publishing a one-tok
 
 The question to ask any scale-up fabric isn't its hop latency. It's how long a one-token MoE round trip takes at 32 or 64 ranks, and what software got it there.
 
-*Sources are linked inline. Numbers are as published, vendor figures are claims, and anything I derived says so. I interned at Astera Labs until November 2026 and have accepted a full-time offer there. These are my views, not Astera's or any other company's.*
+*Sources are linked inline. Numbers are as published, vendor figures are claims, and anything I derived says so. I interned at Astera Labs until November 2026. These are my views, not Astera's or any other company's.*

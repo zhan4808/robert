@@ -11,7 +11,7 @@ kind: technical
 <Note title="summary">
 - Decide the per-user speed you need first, then the parallelism, then the network. Each parallelism option has a floor tier set by its most latency-critical traffic.
 - The scale-up domain caps tensor parallelism's useful width and cheap decode expert parallelism, so a team that inherits its hardware runs that order backwards.
-- A rack-scale domain's value isn't monotonic in the SLO. On one DeepSeek-R1 benchmark it's cheaper per token only up to about 215 tokens/s per user at a 13% price premium, and only between about 70 and 200 at 30%.
+- A rack-scale domain's value isn't monotonic in the SLO. On a DeepSeek-R1 benchmark it's cheaper per token only up to about 215 tokens/s per user at a 13% price premium, and only between about 70 and 200 at 30%. On DeepSeek-V4-Pro the rack's edge depends on the hardware generation, so those numbers are R1's, not a rule.
 - Network capex is roughly 15 to 18% of cluster cost, so it moves cost per token by single digits. Network-limited throughput moves it by up to 4x.
 - Power, cooling and optics lead times now decide which tier many sites get. Inference crosses sites only one request at a time.
 </Note>
@@ -20,7 +20,7 @@ In [my last post](/blog/what-inference-asks-of-scale-up) I argued that inference
 
 My answer: decide the per-user speed you need first, then the parallelism, then the network. Two things make that less obvious than it sounds. A bigger network tier isn't worth more at every speed, so "buy the biggest domain" fails in a way you can put a number on. And in 2026 a lot of operators don't get to run the order at all, because power and cooling decide what kind of network a site can have before anyone picks a model.
 
-Same disclosure as before: I interned at Astera Labs until November 2026 and have accepted an offer to go back full-time. These are my views, built from public sources and my own published measurements, not Astera's or any other company's.
+Same disclosure as before: These are my views, built from public sources and my own published measurements, not Astera's or any other company's.
 
 ## Every parallelism option is a traffic pattern
 
@@ -65,6 +65,8 @@ The cleanest public data on network tier against service level is SemiAnalysis's
 At SemiAnalysis's 13% premium, the rack costs about the same or less per token everywhere up to about 215 tokens/s per user, and about a quarter as much at 125. At a 30% premium it only pays between about 70 and 200, and at 50% between about 85 and 190. The shape comes from the recipes. In the middle band GB200 decode ran 32-way expert parallelism inside the rack, while B200 stayed at 8-way, which SemiAnalysis attributes to the all-to-all otherwise crossing RoCE. At bulk throughput both run moderate expert parallelism with big batches. Above about 200, decode batches are tiny and latency-bound, and a single 8-GPU node matches or beats the rack.
 
 Two caveats. GB200 and B200 differ in more than the network: power limits, Grace CPUs and memory differ too, so the 1.15x at bulk throughput may owe little to NVLink. And the band moves. SemiAnalysis's February run put the rack's advantage lower, at about 3x near 60 tokens/s per user ([SemiAnalysis, Feb 2026](https://newsletter.semianalysis.com/p/inferencex-v2-nvidia-blackwell-vs)), and their live comparison at 8K in and 1K out, in FP8 and interpolated between measured points, shows about 2.4x per GPU at 76 tokens/s per user, 3.6x at 120 and 1.09x at 164, where cost per token is about even ([InferenceX compare, retrieved Dec 2026](https://inferencex.semianalysis.com/compare/deepseek-r1-b200-vs-gb200)). Multi-token prediction also shifts every band edge, since it multiplies tokens per step by its acceptance length.
+
+**Does it hold on a 2026 model?** R1 is a late-2024 design, and DeepSeek-V4-Pro moves every term in this tradeoff. It has 1.6T parameters with 49B active, routes each token to 6 of 384 experts instead of 8 of 256, and at million-token context needs about a tenth of DeepSeek-V3.2's KV cache ([DeepSeek-V4](https://huggingface.co/papers/2606.19348), [Raschka](https://sebastianraschka.com/llm-architecture-gallery/models/deepseek-v4-pro/)). Bigger weights push toward a bigger domain, while a tiny KV cache and fewer routed experts per token push the other way. InferenceX's V4-Pro runs on replayed agentic-coding sessions (FP4) don't settle it. GB300 NVL72 delivers about 2.2x B300's tokens per GPU at 102 and 166 tokens/s per user and 1.8x at 231 ([B300 vs GB300](https://inferencex.semianalysis.com/compare/deepseek-v4-b300-vs-gb300)), but GB200 NVL72 and B200 stay within about 12% of each other on cost at all three points they share, with B200 cheaper at 113 and 171 ([B200 vs GB200](https://inferencex.semianalysis.com/compare/deepseek-v4-b200-vs-gb200)). Both pairs use the same NVLink generation, so the jump from no gap to 2x isn't the scale-up domain alone. Memory, power or how well each system was tuned is doing much of the work. I take two things from that. The band edges above are R1's, not a rule, and a published rack-versus-node gap is only as good as the tuning on the losing side.
 
 So "buy the biggest domain" is wrong above about 200 tokens/s per user and whenever the premium climbs, and "8-GPU boxes are enough" is wrong in the middle band for big MoE models. The real case for 8-GPU nodes beyond that is power, availability and a smaller blast radius. The honest output of any planner is a cost-per-token curve for each fabric, not a single answer.
 
@@ -128,4 +130,4 @@ None of them has a catalog of network products, with scale-up type, domain size,
 
 The order I'd run it in is SLO, then parallelism, then network. But I'd check what the building can power before believing I get to choose.
 
-*Sources are linked inline. Vendor figures are claims, and arithmetic of mine says so. The InferenceX pages cited are on SemiAnalysis's InferenceX site, which currently carries a banner calling that deployment unofficial, so treat their exact values as provisional. I interned at Astera Labs until November 2026 and have accepted a full-time offer there. These are my views, not Astera's or any other company's.*
+*Sources are linked inline. Vendor figures are claims, and arithmetic of mine says so. The InferenceX pages cited are on SemiAnalysis's InferenceX site, which currently carries a banner calling that deployment unofficial, so treat their exact values as provisional. I interned at Astera Labs until November 2026. These are my views, not Astera's or any other company's.*

@@ -2,7 +2,7 @@
 
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
-import KoiPond, { type PondStats } from "./koi-pond/koi-pond";
+import KoiPond from "./koi-pond/koi-pond";
 import { MONO, noise, pondMask, tileSize } from "./pond-surface";
 
 type Rgb = [number, number, number];
@@ -18,13 +18,12 @@ const WATER_FPS = 30;
 /**
  * The home page's banner: the koi pond, cut to a band the width of the column. The pond's edge is a shoreline of
  * scattered tiles on the same grid the koi are drawn on, and the water is a faint tiled surface with caustic glints
- * drifting across it. Clicking the water feeds the koi; the counts sit under the banner.
+ * drifting across it. Clicking the water feeds the koi.
  */
 export default function KoiBanner() {
     const wrapRef = useRef<HTMLDivElement>(null);
     const waterRef = useRef<HTMLCanvasElement>(null);
     const [mask, setMask] = useState("");
-    const [stats, setStats] = useState<PondStats>({ koi: 0, pellets: 0 });
     // The koi steer by the pond's outline, read through a ref so a resize reshapes the pond without restocking it.
     const outlineRef = useRef<(x: number, y: number) => number>(() => -1);
     const stocking = useMemo(
@@ -156,7 +155,7 @@ export default function KoiBanner() {
     }, []);
 
     return (
-        <figure className="group/banner relative">
+        <figure className="relative">
             <div
                 ref={wrapRef}
                 className="relative h-[clamp(190px,38vw,250px)] w-full cursor-crosshair"
@@ -173,15 +172,8 @@ export default function KoiBanner() {
                 }
             >
                 <canvas ref={waterRef} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />
-                <KoiPond onStats={setStats} stocking={stocking} className="absolute inset-0 h-full w-full" />
+                <KoiPond stocking={stocking} className="absolute inset-0 h-full w-full" />
             </div>
-            {/* The one hint, and only while the cursor is over the water. */}
-            <figcaption
-                aria-hidden
-                className="pointer-events-none absolute right-0 top-full mt-1.5 text-small text-muted opacity-0 transition-opacity duration-300 group-hover/banner:opacity-100 [@media(pointer:coarse)]:opacity-100"
-            >
-                {stats.pellets > 0 ? "the koi have noticed" : "click the water to feed the koi"}
-            </figcaption>
         </figure>
     );
 }

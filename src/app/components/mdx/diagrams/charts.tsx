@@ -952,3 +952,72 @@ export function RackCost() {
         </Canvas>
     );
 }
+
+/**
+ * Tokens per step and running requests across a fixed-count benchmark run: ramp, plateau, drain. Simple model of
+ * 512 requests of 3,584 prompt and 512 output tokens under an 8,192-token budget. Illustrative.
+ */
+export function RunPhases() {
+    const budget = 8192;
+    const n = 512;
+    const ramp = Math.round((n * 3584) / budget);
+    const plateauEnd = n;
+    const end = plateauEnd + ramp;
+    const x0 = 64;
+    const x1 = W - 64;
+    const y0 = 30;
+    const y1 = 210;
+    const X = (t: number) => x0 + (t / end) * (x1 - x0);
+    const Yt = (tok: number) => y1 - (tok / budget) * (y1 - y0);
+    const Yr = (r: number) => y1 - (r / n) * (y1 - y0);
+    const steps = Array.from({ length: 61 }, (_, i) => (i / 60) * end);
+    const decode = (t: number) =>
+        t < ramp ? (n * t) / ramp : t < plateauEnd ? n : Math.max(0, (n * (end - t)) / ramp);
+    const total = (t: number) => (t < ramp ? budget : decode(t));
+    const area = (f: (t: number) => number) =>
+        [`${X(0)},${y1}`, ...steps.map((t) => `${X(t)},${Yt(f(t))}`), `${X(end)},${y1}`].join(" ");
+    const phases: [number, number, string][] = [
+        [0, ramp, "ramp: steps full of prefill"],
+        [ramp, plateauEnd, "plateau: decode only"],
+        [plateauEnd, end, "drain"],
+    ];
+    return (
+        <Canvas w={W} h={262} title="Tokens per step and running requests across a benchmark run">
+            {phases.map(([a, b, label], i) => (
+                <g key={label}>
+                    {i > 0 && <line x1={X(a)} x2={X(a)} y1={y0 - 6} y2={y1} stroke={AXIS} strokeDasharray="4 3" />}
+                    <Txt x={(X(a) + X(b)) / 2} y={y0 - 10} anchor="middle" size={11} weight={600} tone="ink">
+                        {label}
+                    </Txt>
+                </g>
+            ))}
+            <polygon points={area(total)} fill={wash("purple", 28)} stroke={wash("purple", 70)} />
+            <polygon points={area(decode)} fill={wash("blue", 45)} stroke={TONE.blue} />
+            <polyline
+                points={steps.map((t) => `${X(t)},${Yr(decode(t))}`).join(" ")}
+                fill="none"
+                stroke={TONE.ink}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+            />
+            <line x1={x0} x2={x1} y1={y1} y2={y1} stroke={AXIS} />
+            {[0, 4096, 8192].map((v) => (
+                <Txt key={v} x={x0 - 8} y={Yt(v) + 4} anchor="end">
+                    {v.toLocaleString("en-US")}
+                </Txt>
+            ))}
+            {[0, 256, 512].map((v) => (
+                <Txt key={v} x={x1 + 8} y={Yr(v) + 4}>
+                    {String(v)}
+                </Txt>
+            ))}
+            <Txt x={x0} y={y1 + 22} size={10.5}>
+                <tspan fill={TONE.purple}>■</tspan> prefill tokens per step <tspan fill={TONE.blue}>■</tspan> decode
+                tokens per step (left axis) - - running requests (right axis)
+            </Txt>
+            <Txt x={(x0 + x1) / 2} y={y1 + 44} anchor="middle">
+                engine steps
+            </Txt>
+        </Canvas>
+    );
+}

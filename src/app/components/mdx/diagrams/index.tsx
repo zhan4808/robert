@@ -11,6 +11,7 @@ import {
     LatencyLadder,
     LayoutMap,
     RackCost,
+    RunPhases,
     ScaleUpTrends,
     ShareChart,
 } from "./charts";
@@ -48,6 +49,8 @@ const DIAGRAMS: Record<string, ComponentType> = {
     "network-tiers": sketches.NetworkTiers,
     "serving-flow": sketches.ServingFlow,
     "rack-cost": RackCost,
+    "run-phases": RunPhases,
+    "why-flat": sketches.WhyFlat,
 };
 
 /**

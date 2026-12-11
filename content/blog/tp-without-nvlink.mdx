@@ -2,7 +2,7 @@
 title: "Tensor Parallelism Without NVLink: Where the All-Reduce Time Actually Goes"
 shortTitle: Where the all-reduce time goes
 subtitle: "latency-bound, as expected. what's inside the latency is the useful part"
-date: November 15, 2026
+date: October 2026
 year: 2026
 order: -4
 kind: technical
@@ -120,3 +120,5 @@ And check which protocol NCCL actually picked, with `NCCL_DEBUG=INFO NCCL_DEBUG_
 Decode steps came from Nsight Systems captures of vLLM in CUDA-graph mode, with kernels classified through CUPTI correlation IDs. Startup and transfer came from an isolated harness on vLLM's own PyNccl communicator: 50 bf16 all-reduces captured in one CUDA graph, median of 60 replays, slowest rank. The `torch.distributed` path adds a per-call cost that grows with graph length, so it's worth matching whichever path your server uses. Message sizes and counts came from eager runs with the NCCL profiler plugin (graph replays don't emit profiler events) and were checked against the formula above, with nccl-tests sweeps as a cross-check.
 
 *Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. These measurements were made during my internship and are shared with permission, with absolute numbers left out. The views are mine, not Astera's.*
+
+*Dated by when the measurements were done, in summer and fall 2026. Written up in November.*

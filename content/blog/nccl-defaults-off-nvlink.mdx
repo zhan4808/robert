@@ -2,7 +2,7 @@
 title: "NCCL's Defaults Are Tuned for NVLink. Across Ethernet, They Pick Wrong."
 shortTitle: "NCCL's defaults across Ethernet"
 subtitle: "a three-line rules file fixed the protocol choice across Ethernet"
-date: November 15, 2026
+date: October 2026
 year: 2026
 order: -3
 kind: technical
@@ -122,3 +122,5 @@ Symmetric kernels (`-R 2` in nccl-tests, NCCL 2.27 and later) didn't help: they 
 Next, in [part 3](/blog/pcie-vs-ethernet-scale-up): the same GPUs joined by a PCIe switch fabric instead of Ethernet, and how the fabric should change the way you lay out a model.
 
 *Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. Shared with permission, with absolute numbers and exact thresholds left out. The views are mine, not Astera's.*
+
+*Dated by when the measurements were done, in summer and fall 2026. Written up in November.*

@@ -28,7 +28,15 @@ const nextConfig: NextConfig = {
     },
     // The projects list is part of the blog's index now; old links land on it, filtered to projects.
     async redirects() {
-        return [{ source: "/projects", destination: "/blog?filter=projects", permanent: false }];
+        return [
+            { source: "/projects", destination: "/blog?filter=projects", permanent: false },
+            // Folded into the quantization post as its MoE section.
+            {
+                source: "/blog/check-the-baseline-first",
+                destination: "/blog/quantizing-can-make-it-slower#the-same-question-on-a-moe-layer",
+                permanent: true,
+            },
+        ];
     },
     skipTrailingSlashRedirect: true,
 };

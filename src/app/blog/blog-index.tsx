@@ -6,10 +6,23 @@ import type { Entry } from "../../lib/content";
 import { EntryRow, KINDS, type Kind } from "../components/entries";
 
 type Filter = "all" | Kind;
-const FILTERS: Filter[] = ["all", "technical", "project", "journal"];
-const LABEL: Record<Filter, string> = { all: "All", technical: "Research", project: "Projects", journal: "Life" };
+const FILTERS: Filter[] = ["all", "technical", "experiment", "opinion", "project", "journal"];
+const LABEL: Record<Filter, string> = {
+    all: "All",
+    technical: "Research",
+    experiment: "Experiments",
+    opinion: "Opinion",
+    project: "Projects",
+    journal: "Life",
+};
 // The filter a link can ask for: /blog?filter=projects.
-const FROM_QUERY: Record<string, Filter> = { research: "technical", projects: "project", life: "journal" };
+const FROM_QUERY: Record<string, Filter> = {
+    research: "technical",
+    experiments: "experiment",
+    opinion: "opinion",
+    projects: "project",
+    life: "journal",
+};
 
 /**
  * Every post and project, grouped by year, with a row of filters above. Switching filter folds away the rows that

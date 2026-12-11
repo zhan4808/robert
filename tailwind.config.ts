@@ -26,6 +26,9 @@ export default {
                 // Each holds at least 4.5:1 on the light paper and 7:1 on the dark one, so the labels can be tinted.
                 "kind-project": "var(--project-color)",
                 "kind-life": "var(--life-color)",
+                // Experiments in ochre and opinion in plum, held to the same contrast.
+                "kind-experiment": "var(--experiment-color)",
+                "kind-opinion": "var(--opinion-color)",
                 // Running prose, a step quieter than the foreground so headings and emphasis stand out from it.
                 prose: ink(72),
                 // Underlines at rest, before hover firms them up.
@@ -102,6 +105,8 @@ export default {
                     "--koi-color": "#c4512a",
                     "--project-color": "#6b7530",
                     "--life-color": "#4a6a96",
+                    "--experiment-color": "#8a6218",
+                    "--opinion-color": "#85456f",
                 },
                 ".dark": {
                     "--background-color": theme("colors.dark-background"),
@@ -110,6 +115,8 @@ export default {
                     "--koi-color": "#ec8457",
                     "--project-color": "#a8b35e",
                     "--life-color": "#8ea9d6",
+                    "--experiment-color": "#d6ad62",
+                    "--opinion-color": "#cf9cc2",
                 },
             });
         }),

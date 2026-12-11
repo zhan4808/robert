@@ -1,12 +1,13 @@
 ---
-title: "The Kernel That Beat the GPU, and Four Other Wrong Answers"
-shortTitle: "The kernel that beat the GPU"
-subtitle: "what went wrong in one fused-MoE quantization study on an H100, and the checks that caught each mistake"
+title: "Before You Trust a Speedup, Check the Baseline"
+shortTitle: "Check the baseline first"
+subtitle: "five wrong answers from one fused-MoE quantization study, and the checks that caught them"
 date: November 21, 2026
 year: 2026
 order: -5
-kind: technical
+kind: experiment
 updated: "2026-12-10"
+hidden: true
 ---
 
 Does weight-only quantization make a mixture-of-experts layer faster, and up to how many tokens? I studied that question for one shape: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) on an H100. Along the way I got five confident answers that were wrong. Each came from a broken comparison point or a misleading harness, not from the physics of quantization.

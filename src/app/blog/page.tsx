@@ -16,6 +16,9 @@ export default function Blog() {
                     <p className="mt-2 font-serif text-subtitle italic text-muted">
                         writing and projects: kernels, chips, and everything else.
                     </p>
+                    <p className="mt-3 text-small text-muted">
+                        Research and experiments are dated by when the measurements were done.
+                    </p>
                 </header>
                 <BlogIndex years={years} />
             </main>

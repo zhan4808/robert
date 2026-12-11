@@ -1,17 +1,17 @@
 ---
 title: Quantizing a Layer Can Make It Slower
 shortTitle: Quantizing Can Make It Slower
-subtitle: an INT8 kernel that beats cuBLAS on big weights and loses on the ones that fit in L2
-date: November 21, 2026
+subtitle: an INT8 kernel that beats cuBLAS on big weights and loses on ones that fit in L2, and a MoE kernel that only wins at small batches
+date: July 2026
 year: 2026
 order: -6
-kind: technical
+kind: experiment
 updated: "2026-12-10"
 ---
 
 Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that's actually true on an H100, and I ended up with a kernel that is about 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones, with the sign flipping between 32 and 48 MiB.
 
-Halving the bytes only helps if bytes were the cost. When a weight matrix fits in the GPU's L2, FP16 is already reading it from cache, and the INT8 kernel's extra work makes it slower. All of that is measured on one operator at a time in a warm loop, though. A full decode step reads each layer's weights once, with the rest of the model passing through L2 in between, so in serving the weights stream from HBM. On Qwen3-8B's five block GEMMs timed that way, quantizing all of them made the total slower even though some got faster, mostly because of weaknesses in my kernel.
+Halving the bytes only helps if bytes were the cost. When a weight matrix fits in the GPU's L2, FP16 is already reading it from cache, and the INT8 kernel's extra work makes it slower. All of that is measured on one operator at a time in a warm loop, though. A full decode step reads each layer's weights once, with the rest of the model passing through L2 in between, so in serving the weights stream from HBM. On Qwen3-8B's five block GEMMs timed that way, quantizing all of them made the total slower even though some got faster, mostly because of weaknesses in my kernel. A mixture-of-experts layer gave the same shape of answer once I'd fixed five broken comparisons: weight-only quantization wins at small token counts and loses past a crossover.
 
 This builds on an earlier write-up, [profiling MLA's absorbed-projection BMMs on H100](/projects/mla-profiling), where an INT4 kernel lost to FP16, mostly to dequantization overhead and partly because the weights were already in L2.
 
@@ -42,7 +42,7 @@ A bigger batch doesn't rescue the 16 MiB shape either. W8A8 is 0.60 to 0.71× at
 
 ## How this squares with MARLIN
 
-MARLIN reports close to the ideal 4× for INT4 weight-only kernels at batch sizes up to 32, on ordinary LLM layers whose weights are hundreds of megabytes and stream from HBM. That's the far right of my sweep, where bytes are the cost, and [a separate MoE experiment](/blog/check-the-baseline-first) shows the same window closing as tokens grow.
+MARLIN reports close to the ideal 4× for INT4 weight-only kernels at batch sizes up to 32, on ordinary LLM layers whose weights are hundreds of megabytes and stream from HBM. That's the far right of my sweep, where bytes are the cost, and [the MoE experiment below](#the-same-question-on-a-moe-layer) shows the same window closing as tokens grow.
 
 ## Qwen3-8B, layer by layer
 
@@ -70,6 +70,22 @@ My first Qwen3 version quantized activations with about six PyTorch launches, an
 
 I tried to turn this into an automatic per-layer choice, seeding the cost model with the ratios from the MLA sweep. Those ratios said W8A8 wins whenever weights stream from HBM, which, as the Qwen3 table shows, isn't true for this kernel on these shapes. The seeded policy over-quantized and came out 19% slower than plain bf16 in decode. Replacing the seed with a short GEMM sweep run on the serving GPU at startup brought it to 9% faster than bf16, matching the best per-layer choice at every M I tested.
 
+## The same question on a MoE layer
+
+I asked the same question of a mixture-of-experts layer: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) with weight-only W8A16 in a fused-MoE kernel. It took five wrong answers to get a right one, and none of them came from quantization itself.
+
+- **A kernel faster than the GPU.** A proposed mixed-precision kernel reported more than 1,500 TFLOPS on an H100 whose dense FP16 peak is 989. It computed only the first 128 of the first GEMM's 28,672 output columns and stopped, with no SiLU, no up projection and no second GEMM.
+- **A quantized path that dequantized everything.** FlagGems' shipped W8A16 path took a flat 8.5 ms or so at every token count. A stale comment said Triton couldn't do a mixed-dtype dot, so every call converted all experts' weights to FP16 in PyTorch, about 10 GB of traffic. Converting each tile inside the loop, as the non-fused kernel already did, took 16 tokens from about 8.6 ms to 558 µs, against 971 µs for bf16.
+- **A crossover that came from the timer.** Eager timing put the crossover near 230 tokens. CUDA-graph timing erased it.
+- **A baseline that scaled faster than its work.** From 256 to 2,048 tokens the graph-timed bf16 kernel's work grew 8x and its time 12x, so the big win at high token counts was against a baseline that wasn't behaving like a tuned kernel.
+- **A baseline that was tuned, but not for this shape.** vLLM's bf16 kernel has no tuned config for this shape on H100 and falls back to `GROUP_SIZE_M=1`, which gives up L2 reuse. Setting it to 16 sped bf16 up 1.3 to 1.6x between 256 and 512 tokens.
+
+<Diagram name="baseline-speedup" caption="The same quantized kernel against two bf16 baselines. Against the original baseline the win grows at high token counts. Against vLLM's production kernel it shrinks and falls below parity between 512 and 1,024 tokens. CUDA-graph timing." />
+
+Against a fair baseline, vLLM's bf16 kernel with that knob set and the SM clock locked, fp8 W8A16 is 1.76 to 1.90x faster at 128 tokens and below, and the crossover is 263 tokens. A roofline fit puts it at 334. The stock baseline had put it at 601, generous to quantization by a factor of two. Past the crossover the quantized path loses, about 0.6x at 2,048 tokens, for the same reason W4A16 loses above: a weight-only kernel converts every tile in the loop, and that conversion sets a compute ceiling below bf16's.
+
+What caught each mistake was a number the measurement had to agree with. Before reading any timing now, I check that the output matches a reference, that achieved FLOPs and bytes per second are under the hardware's peaks, that the baseline's time grows no faster than its work, that the baseline is tuned for the shape, and that the fast path shows up once in a profiler trace.
+
 ## The rule
 
 | regime | what to run |
@@ -77,6 +93,7 @@ I tried to turn this into an automatic per-layer choice, seeding the cost model 
 | weights fit in effective L2 (about 36 MiB on H100) and stay resident, any batch size | bf16 or FP16. Don't quantize for speed. |
 | weights larger than effective L2, small batch | W8A8 with INT8 tensor cores and fused activation quant |
 | compute-bound (large batch or many tokens) | bf16 or FP16, unless the INT8 pipeline is tuned for those shapes |
+| MoE experts, weight-only W8A16 | quantize below the crossover (about 260 tokens for Mixtral's experts on H100), measured against a baseline tuned for the shape |
 
 Memory is a separate question. If you're quantizing to fit a model at all, keep doing it; this is only about speed.
 
@@ -86,4 +103,4 @@ All of this is on one H100 SXM5, with each GEMM timed alone in a warm loop. The 
 
 The W8A8 kernel is mine, in Triton, compared against cuBLAS. At high M it loses everywhere because it doesn't match cuBLAS's large-tile throughput, and at long K it loses even where the bytes favor it. The size of the o_proj loss is a property of my kernel as much as of the cache. On the same machine, vLLM's FP8 path, which quantizes every layer, served Qwen3-8B faster than bf16 at every concurrency I tried. The direction of the effect should carry across stacks. The magnitudes won't.
 
-*Measured on an H100 in summer 2026 and written up in November. Updated in December with figures.*
+*Dated by when the measurements were done, on an H100 in summer 2026. Written up in November and updated in December.*

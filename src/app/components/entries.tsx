@@ -6,6 +6,8 @@ import type { JournalPost, Project } from "../../lib/content-schema";
 /** What a post is, as the index labels it, and the colour of its dot. The label stays muted; koi is kept for the accent. */
 export const KINDS = {
     technical: { label: "Research", dot: "bg-koi" },
+    experiment: { label: "Experiment", dot: "bg-kind-experiment" },
+    opinion: { label: "Opinion", dot: "bg-kind-opinion" },
     project: { label: "Project", dot: "bg-kind-project" },
     journal: { label: "Life", dot: "bg-kind-life" },
 } as const;

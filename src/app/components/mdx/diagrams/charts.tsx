@@ -537,15 +537,14 @@ export function LayoutMap() {
 export function LatencyLadder() {
     const rows: { label: string; ns: number; value: string; tone: Tone }[] = [
         { label: "FEC, one 200G hop", ns: 55, value: "~55 ns", tone: "blue" },
-        { label: "PCIe Gen6 switch hop (vendor claim)", ns: 90, value: "90 ns", tone: "blue" },
-        { label: "Ethernet scale-up switch hop (vendor claim)", ns: 250, value: "250 ns", tone: "blue" },
+        { label: "Broadcom PCIe Gen6 switch hop (claim)", ns: 90, value: "90 ns", tone: "blue" },
+        { label: "Broadcom Tomahawk Ultra hop (claim)", ns: 250, value: "250 ns", tone: "blue" },
         { label: "GB200 remote store, one way", ns: 792, value: "0.79 µs", tone: "blue" },
-        { label: "best small all-reduce, 4 to 8 GPUs", ns: 2370, value: "2.4 µs", tone: "orange" },
+        { label: "best small all-reduce, 4 GPUs", ns: 2370, value: "2.4 µs", tone: "orange" },
         { label: "NCCL ring all-reduce, one NVLink domain", ns: 11000, value: "11 µs", tone: "orange" },
         { label: "MoE round trip, 1 token, NVL72, best kernel", ns: 17500, value: "17.5 µs", tone: "orange" },
         { label: "small all-reduce across InfiniBand nodes", ns: 32000, value: "32 µs+", tone: "orange" },
         { label: "fiber, 10 km, one way", ns: 50000, value: "~50 µs", tone: "purple" },
-        { label: "MoE dispatch, 128 tokens, 400G RDMA", ns: 77000, value: "77 µs+", tone: "orange" },
     ];
     const x0 = 300;
     const x1 = W - 70;
@@ -595,7 +594,8 @@ export function LatencyLadder() {
                 );
             })}
             <Txt x={W / 2} y={h - 2} anchor="middle" size={10.5}>
-                blue: hardware, per hop · orange: end to end, mostly synchronization and software · purple: distance
+                blue: hardware (per hop, or one remote store) · orange: end to end, mostly synchronization and software
+                · purple: distance
             </Txt>
         </Canvas>
     );

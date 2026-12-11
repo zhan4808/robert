@@ -57,7 +57,6 @@ function EraSection({ era }: { era: Era }) {
                         {link.label} ↗
                     </a>
                 </div>
-                <p className="font-geistSans text-body leading-compact [text-wrap:pretty]">{era.description}</p>
                 <p className={`text-small ${MUTED}`}>{era.stack}</p>
             </header>
 

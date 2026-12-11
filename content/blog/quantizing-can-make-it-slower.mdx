@@ -2,10 +2,11 @@
 title: Quantizing a Layer Can Make It Slower
 shortTitle: Quantizing Can Make It Slower
 subtitle: an INT8 kernel that beats cuBLAS on big weights and loses on the ones that fit in L2
-date: December 2026
+date: November 21, 2026
 year: 2026
 order: -6
 kind: technical
+updated: "2026-12-10"
 ---
 
 Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that's actually true on an H100, and I ended up with a kernel that is about 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones, with the sign flipping between 32 and 48 MiB.
@@ -84,3 +85,5 @@ Memory is a separate question. If you're quantizing to fit a model at all, keep 
 All of this is on one H100 SXM5, with each GEMM timed alone in a warm loop. The effective capacity of 36 MiB was measured with nothing else running. In a full decode step a layer's weights don't stay in L2 between uses, so the L2-resident rows describe isolated operators, not serving.
 
 The W8A8 kernel is mine, in Triton, compared against cuBLAS. At high M it loses everywhere because it doesn't match cuBLAS's large-tile throughput, and at long K it loses even where the bytes favor it. The size of the o_proj loss is a property of my kernel as much as of the cache. On the same machine, vLLM's FP8 path, which quantizes every layer, served Qwen3-8B faster than bf16 at every concurrency I tried. The direction of the effect should carry across stacks. The magnitudes won't.
+
+*Measured on an H100 in summer 2026 and written up in November. Updated in December with figures.*

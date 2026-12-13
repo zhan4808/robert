@@ -1,0 +1,63 @@
+<p><em>I interned at Astera Labs until November 2026. Views here are my own.</em></p>
+<h2>The short version</h2>
+<p>Everyone quotes the same number for AI deflation: the price of a fixed level of capability falls 10x or more a year. It holds up. The cheapest model rated at GPT-4 level cost $37.50 per million tokens in October 2023 and costs about six cents today, roughly 650x less in 38 months.</p>
+<p>The rent on the chip that serves it fell about 2.3x over the same stretch, and it has been rising since late 2025. Put those two lines next to each other and the conclusion is hard to avoid.</p>
+<ul>
+<li><p><strong>Token deflation is software, not silicon.</strong> At the GPT-4 price floor, an H100 now has to sell about 14,000 tokens a second to cover its rent, up from 49 in 2023. Almost all of the price drop is more tokens per GPU-hour: smaller sparse models, quantization, better kernels, bigger batches.</p></li>
+<li><p><strong>What people actually pay fell for a different reason.</strong> The average paid token on OpenRouter got 84% cheaper in 2026, and list price cuts explain less than 1% of that. Caching and a shift to cheaper models explain most of it.</p></li>
+<li><p><strong>The frontier went the other way.</strong> The median price of a frontier model tripled from its 2025 low. At frontier prices, the throughput a GPU needs to pay its rent has fallen since late 2025. That is pricing power, and it shows where the margin is.</p></li>
+</ul>
+<p>The post ends with four dated calls.</p>
+<h2>Three prices called "the price of AI"</h2>
+<p>Most arguments about AI deflation use one of three numbers without saying which.</p>
+<p><strong>The price of fixed capability.</strong> Pick a benchmark level and track the cheapest model that reaches it. This is the number behind a16z's <a href="https://a16z.com/llmflation-llm-inference-cost/">LLMflation</a> (10x a year) and Epoch AI's <a href="https://epoch.ai/publications/the-plunging-price-of-thought">estimate</a> of about 13x a year since 2023. It falls fastest because the cheapest model at a level is usually a newer, smaller one.</p>
+<p><strong>The price of the frontier.</strong> What the best models cost per token at list price. This fell hard through 2025 and rose in 2026.</p>
+<p><strong>The price people pay.</strong> Total spend divided by total tokens. OpenRouter publishes this for its traffic, and Ornn now publishes a daily, volume-weighted <a href="https://data.ornn.com">token price index</a> for each major lab, listed on Bloomberg. This number depends as much on what people buy as on what anything costs.</p>
+<p>All three are measured in dollars per million tokens. None of them says what happened to the cost of the hardware underneath. For that you need the rent.</p>
+<h2>The rent</h2>
+<p>GPU-hours now trade like a commodity, and there are indices for them. SemiAnalysis's H100 composite put the rental price at $6.62 an hour in the second half of 2023. It fell steadily to about $2.80 by late 2025 and stayed there. One-year contracts bottomed at about $1.70 in October 2025 and were back to $2.35 by March 2026. On Ornn's transaction-based index, the H100 has averaged $2.92 so far this December, a B200 rents for $8.57 and a B300 for $10.76.</p>
+<p>The market is far enough along that ICE has written monthly futures on Ornn's H100 and B200 indices, settled on the average daily price. CME has its own with Silicon Data. Nobody builds futures for a price that is expected to go to zero.</p>
+<p>Index the H100's rent and the price of GPT-4-level tokens to the same starting month.</p>
+<img src="https://substack-post-media.s3.amazonaws.com/public/images/689303f1-7446-496b-ae0c-d95196f156c0_1456x758.png" width="1456" height="758">
+<p>Rent fell about 2.3x and then went flat. The token price fell about 650x. Neither the chip nor its rent changed enough to explain the gap. Something else did.</p>
+<h2>Tokens per GPU-hour</h2>
+<p>A simple way to see where the deflation came from is to ask how many tokens a rented GPU has to sell each second to pay for itself at a given token price. It is the rent divided by the token price. In October 2023 the cheapest GPT-4-level model was GPT-4 itself, and an H100 serving it at $37.50 per million tokens covered its $6.62 an hour by selling 49 tokens a second.</p>
+<img src="https://substack-post-media.s3.amazonaws.com/public/images/8afc333a-d4b1-4474-9ea6-bf3db7c51a9e_1456x758.png" width="1456" height="758">
+<p>At today's GPT-4-level floor, the same H100 has to sell about 14,000 tokens a second. The model at that floor is gpt-oss-20b, a sparse model with 3.6B active parameters, served by DeepInfra at under six cents per million tokens. That price only works at very large batches, on a mix that is mostly cheap-to-process input. The 290x jump in required throughput is the deflation. It came from model architecture, quantization, kernels and serving, all of which are software.</p>
+<p>The frontier line tells a different story. At the median frontier price, the hurdle peaked near 300 tokens a second in late 2025 and is back to about 100 today, because frontier prices rose faster than rent. BenchLM's frontier median went from $2.63 per million tokens to $8. GPT-5.6 Sol's price went up 40% and Gemini 4 Argon's doubled. Frontier models mostly run on Blackwell, so a fairer unit there is a B200. At $8.57 an hour and $8 per million tokens, a B200 needs about 300 tokens a second, which a frontier MoE at production batch sizes clears comfortably.</p>
+<p>So the efficiency gains split in two. At the floor, competition passes them straight to buyers. A price of six cents only makes sense for a provider running close to the throughput hurdle, so little margin is left over. At the frontier, nobody else sells the model, so the labs keep the gains and raise the price on top.</p>
+<h2>The last 90 days</h2>
+<p>Ornn's free data gives a clean three-month window with GPU rent and token prices from one source.</p>
+<img src="https://substack-post-media.s3.amazonaws.com/public/images/a7595242-4c6e-458d-b5d8-396864f7fdab_1456x758.png" width="1456" height="758">
+<p>From September 20 to December 11, B200 rent rose 18%, H200 rose 20% and H100 rose 6%. Over the same weeks Ornn's closed-lab token index fell 25% and its open-model index fell 29%. Anthropic's blended price fell 58% in 90 days.</p>
+<p>That is not price cuts. Ornn's index is weighted by volume, so it moves when the mix moves. OpenRouter's year-end data shows what the mix did. The share of paid input tokens served from cache went from 28% to 85%. The ratio of input to output tokens nearly quadrupled, from 11.5 to 45.7, as agents took over: agentic keys sent 79% of tokens in November. Paid open-weight tokens grew 123x against 15x for closed models. OpenRouter attributes less than 1% of the drop in the price paid per token to list price cuts.</p>
+<p>Even this is a throughput story. A cached input token is cheap because the provider skips the prefill and reuses KV it already has, so the GPU-hour behind it produces far more billable tokens. Agents that resend the same long context dozens of times are close to the best case for that. The blended price fell because the workload moved toward the tokens that are cheapest to serve.</p>
+<h2>Who keeps the deflation</h2>
+<p>In my <a href="https://robertyzhang.substack.com/p/the-75-question">last post</a> I argued that NVIDIA is paid for time to peak, the stretch after a new chip ships when only kernels written in its tools run the chip at full speed. Tokens per GPU-hour is where that shows up in prices. Every kernel, quantization format and serving trick that raises throughput lowers the price at the floor and raises the margin at the frontier.</p>
+<p>The rent says demand is absorbing all of it. If efficiency outran demand, idle GPUs would push rent down, the way they did in 2024 and 2025. Instead, a four-year-old H100 rents for more than it did a year ago on Silicon Data's index, and Blackwell rent is climbing faster. Buyers get cheaper tokens, labs at the frontier get pricing power, and GPU owners get rising rent. The one price that is not deflating is GPU rent, and that is the price that pays for NVIDIA's chips.</p>
+<h2>Four calls</h2>
+<p><strong>Through 2027, the H100's monthly average on Ornn's index never falls below $2 an hour.</strong> Agent demand and limited CoWoS capacity keep a five-year-old chip in work.</p>
+<p><strong>Through 2027, fixed-capability token prices keep falling at least 5x a year while GPU rent stays flat or rises.</strong> More than 90% of the deflation keeps coming from tokens per GPU-hour.</p>
+<p><strong>The average price paid per token falls less than half as fast in 2027 as in 2026.</strong> Caching drove most of 2026's 84% drop on OpenRouter, and with 85% of paid input already cached, that lever is nearly spent.</p>
+<p><strong>BenchLM's frontier median ends 2027 at or above $8 per million tokens.</strong> The frontier stops deflating at list price, and the labs keep pricing the newest tier on scarcity.</p>
+<h2>The case against</h2>
+<p>NVIDIA would say the deflation is silicon. Each generation cuts the cost per token, and Rubin claims another 10x. Measuring everything in H100-hours credits software with gains that partly come from serving on newer chips. The floor line answers some of this, since gpt-oss-20b-class models run well on an H100, but not all of it.</p>
+<p>The rent is also thinner data than it looks. Ornn and Silicon Data disagree on the H100's level by 40 to 50 cents. Neocloud spot and short contracts are a small slice of all compute, and hyperscaler list prices for the same chip sit near $7 an hour. A different rent series moves the throughput lines up or down, though not their shape.</p>
+<p>The token itself is a soft unit. Each lab uses its own tokenizer, so a million tokens is a different amount of text at each one. Reasoning tokens are billed as output, so a frontier model that thinks longer looks cheaper per token than it is per answer. And a cache read counts as a full token at a fraction of the price, which inflates headline token volumes and pulls blended prices down. None of this touches the fixed-capability floor or the rent, but it means the blended indices, including the 90-day figure here, overstate how much cheaper the same work got.</p>
+<p>And price per token is not price per task. Reasoning models spend more tokens per answer, and one <a href="https://arxiv.org/abs/2511.23455">study</a> estimates the cost of running frontier models on benchmarks is rising 3x to 18x a year. If what you buy is answers, not tokens, the frontier got more expensive even faster than its list price.</p>
+<h2>Data</h2>
+<p>H100 rent is SemiAnalysis's H100 composite through March 2026 and Ornn's OCPI from mid-September 2026, with a dotted gap between them. Fixed-capability prices are gravity.fast's GPT-4-class floor, blended 3:1 input to output (CC BY 4.0). The frontier median is from BenchLM's price index (CC BY-NC). The 90-day figure uses Ornn's free daily OCPI and OTPI data as a 7-day average. Throughput is rent divided by token price.</p>
+<h2>Sources</h2>
+<ul>
+<li><p>Ornn Data, <a href="https://data.ornn.com">Compute Price Index and Token Price Index</a></p></li>
+<li><p>SemiAnalysis, <a href="https://gpu-index.semianalysis.com/">GPU rental price index</a> and <a href="https://newsletter.semianalysis.com/p/the-great-gpu-shortage-rental-capacity">The Great GPU Shortage</a></p></li>
+<li><p>Silicon Data, <a href="https://www.silicondata.com/products/silicon-index/h100">H100 Rental Price Index</a></p></li>
+<li><p>gravity.fast, <a href="https://gravity.fast">capability tier price floors</a></p></li>
+<li><p>BenchLM, <a href="https://benchlm.ai">LLM price index</a></p></li>
+<li><p>OpenRouter and Stripe, <a href="https://stripe.com/blog/analyzing-quadrillions-of-tokens-processed-on-openrouter-2026">What 3.13 quadrillion tokens show about the AI economy in 2026</a></p></li>
+<li><p>Guido Appenzeller, a16z, <a href="https://a16z.com/llmflation-llm-inference-cost/">Welcome to LLMflation</a></p></li>
+<li><p>Epoch AI, <a href="https://epoch.ai/publications/the-plunging-price-of-thought">The plunging price of thought</a></p></li>
+<li><p>Gundlach, Lynch, Mertens and Thompson, <a href="https://arxiv.org/abs/2511.23455">The Price of Progress</a></p></li>
+<li><p>ICE, <a href="https://ir.theice.com/press/news-details/2026/ICE-and-Ornn-to-Launch-GPU-Compute-Futures-Contracts/default.aspx">ICE and Ornn to launch GPU compute futures</a></p></li>
+<li><p>FIA, <a href="https://www.fia.org/fia/articles/explainer-what-are-compute-futures-and-how-do-they-work">What are compute futures</a></p></li>
+</ul>

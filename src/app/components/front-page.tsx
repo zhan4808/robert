@@ -7,6 +7,7 @@ import Cited from "./citation";
 /** Where else to find me, in one quiet row under the introduction. */
 const ELSEWHERE = [
     { label: "x", href: AUTHOR.x },
+    { label: "substack", href: AUTHOR.substack },
     { label: "github", href: AUTHOR.github },
     { label: "linkedin", href: AUTHOR.linkedin },
     { label: "email", href: `mailto:${AUTHOR.email}` },

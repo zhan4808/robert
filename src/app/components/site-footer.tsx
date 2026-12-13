@@ -5,6 +5,7 @@ import { AUTHOR } from "../../lib/site";
 const LINKS = [
     { label: "GitHub", href: AUTHOR.github },
     { label: "X", href: AUTHOR.x },
+    { label: "Substack", href: AUTHOR.substack },
     { label: "LinkedIn", href: AUTHOR.linkedin },
     { label: "Email", href: `mailto:${AUTHOR.email}` },
     { label: "RSS", href: "/feed.xml" },

@@ -16,7 +16,7 @@ const graph = {
             jobTitle: "Electrical engineering student",
             affiliation: { "@type": "CollegeOrUniversity", name: "Purdue University" },
             knowsAbout: ["LLM inference", "GPU kernels", "ML systems", "computer hardware"],
-            sameAs: [AUTHOR.github, AUTHOR.x, AUTHOR.linkedin, AUTHOR.instagram],
+            sameAs: [AUTHOR.github, AUTHOR.x, AUTHOR.substack, AUTHOR.linkedin, AUTHOR.instagram],
         },
         {
             "@type": "WebSite",

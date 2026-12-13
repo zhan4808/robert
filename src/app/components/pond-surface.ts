@@ -92,7 +92,8 @@ export function pondMask(width: number, height: number, cw: number, ch: number) 
     const cx = width / 2;
     const cy = height / 2;
     const ry = height / 2 - ch * 0.5;
-    const rx = Math.min(width / 2 - cw * 0.5, ry * 2.6);
+    // Wide and shallow, so a short band still reaches across the column.
+    const rx = Math.min(width / 2 - cw * 0.5, ry * 3.2);
     const raw = (t: number) =>
         1 +
         0.07 * Math.sin(2 * t + 0.6) +

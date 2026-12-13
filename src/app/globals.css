@@ -141,6 +141,32 @@
     }
 }
 
+/* Between sections (the nav's tabs): the old page fades out as the new one fades in, while <main> rises a few pixels
+   into place (animate-page-in). Both halves share one curve and add their light, so anything the two pages share,
+   like the nav and the footer, holds perfectly still. */
+:root[data-transition="fade"]::view-transition-old(root),
+:root[data-transition="fade"]::view-transition-new(root) {
+    animation-duration: 0.3s;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    mix-blend-mode: plus-lighter;
+}
+:root[data-transition="fade"]::view-transition-old(root) {
+    animation-name: vt-fade-out;
+}
+:root[data-transition="fade"]::view-transition-new(root) {
+    animation-name: vt-fade-in;
+}
+@keyframes vt-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+@keyframes vt-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+
 /* Code blocks carry both Shiki themes; the theme class on <html> picks one. */
 .shiki,
 .shiki span {

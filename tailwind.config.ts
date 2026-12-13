@@ -50,11 +50,12 @@ export default {
                 subtitle: ["20px", { lineHeight: "1.375" }], // the italic serif line under a page title
                 "title-sm": ["28px", { lineHeight: "1.15" }], // page titles on phones, set in the serif
                 title: ["34px", { lineHeight: "1.15", letterSpacing: "-0.01em" }], // page titles, set in the serif
-                display: ["40px", { lineHeight: "1.1", letterSpacing: "-0.015em" }], // the name on the home page
+                display: ["28px", { lineHeight: "1.2", letterSpacing: "-0.01em" }], // the name on the home page
             },
             lineHeight: {
                 body: "1.7", // prose
                 compact: "1.6", // headings, intros, and the phone's front page
+                intro: "1.75", // the home page's few paragraphs, set a size down from prose with more air
             },
             letterSpacing: {
                 tagline: "0.02em", // the lowercase mono one-liners
@@ -76,19 +77,20 @@ export default {
                     "50%, 100%": { opacity: "0" },
                 },
                 "page-in": {
-                    from: { opacity: "0", transform: "translateY(6px)" },
+                    from: { opacity: "0", transform: "translateY(4px)" },
                     to: { opacity: "1", transform: "none" },
                 },
             },
             animation: {
                 blink: "blink 1.1s step-end infinite",
-                "page-in": "page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both",
+                // Backwards fill only: once it ends the page holds no transform, so fixed children (the lightbox) stay
+                // fixed to the window rather than to <main>.
+                "page-in": "page-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards",
             },
             fontFamily: {
-                inter: "var(--font-inter)",
-                playfairDisplay: "var(--font-playfair-display)",
+                // Everything you read, on every page: Tailwind's preflight puts `sans` on <html>.
+                sans: ["var(--font-inter)", "ui-sans-serif", "system-ui", "sans-serif"],
                 geistMono: "var(--font-geist-mono)",
-                geistSans: "var(--font-geist-sans)",
                 serif: "var(--font-newsreader)",
             },
         },

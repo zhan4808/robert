@@ -22,7 +22,7 @@ export default function PostPage({ children }: { children: ReactNode }) {
             <main
                 id="main"
                 tabIndex={-1}
-                className="mx-auto w-full max-w-column animate-page-in px-6 pt-14 font-geistSans outline-none motion-reduce:animate-none sm:pt-20"
+                className="mx-auto w-full max-w-column animate-page-in px-6 pt-14 outline-none motion-reduce:animate-none sm:pt-20"
             >
                 {children}
             </main>

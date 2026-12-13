@@ -45,10 +45,14 @@ export default function Gallery() {
     return (
         <div className="min-h-screen w-full bg-background text-foreground">
             <TopNav />
-            <main id="main" tabIndex={-1} className="mx-auto w-full max-w-column px-6 pt-14 outline-none sm:pt-20">
+            <main
+                id="main"
+                tabIndex={-1}
+                className="mx-auto w-full max-w-column animate-page-in px-6 pt-14 outline-none motion-reduce:animate-none sm:pt-20"
+            >
                 <header className="mb-10">
-                    <h1 className="font-serif text-title-sm font-normal sm:text-title">Photos</h1>
-                    <p className="mt-2 font-serif text-subtitle italic text-muted">the spaces between.</p>
+                    <h1 className="font-serif text-display font-normal">Photos</h1>
+                    <p className="mt-2 font-serif text-lede italic text-muted">the spaces between.</p>
                 </header>
 
                 <section aria-label="Photos" className="grid gap-x-5 gap-y-10 sm:grid-cols-2">

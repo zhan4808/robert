@@ -158,7 +158,7 @@ export default function KoiBanner() {
         <figure className="relative">
             <div
                 ref={wrapRef}
-                className="relative h-[clamp(190px,38vw,250px)] w-full cursor-crosshair"
+                className="relative h-[clamp(160px,30vw,200px)] w-full cursor-crosshair"
                 // Hidden until the shoreline is cut, then faded up, so the banner never shows a hard rectangle first.
                 style={
                     mask

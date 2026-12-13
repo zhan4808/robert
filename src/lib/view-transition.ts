@@ -1,20 +1,26 @@
 let finish: (() => void) | null = null;
 
 /**
- * Navigates inside a view transition. `direction` is set on <html> as `data-transition` while it plays, so the CSS can
- * slide forward into a page or back out of it.
+ * How a navigation plays: `forward` and `back` slide between the strip and a project, and `fade` cross-fades the
+ * whole page (the nav tabs).
+ */
+export type TransitionKind = "forward" | "back" | "fade";
+
+/**
+ * Navigates inside a view transition. `kind` is set on <html> as `data-transition` while it plays, so the CSS can
+ * slide forward into a page, back out of it, or fade between two.
  */
 export function pushWithTransition(
     router: { push: (href: string) => void },
     href: string,
-    direction: "forward" | "back" = "forward"
+    kind: TransitionKind = "forward"
 ) {
     if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         router.push(href);
         return;
     }
     const root = document.documentElement;
-    root.dataset.transition = direction;
+    root.dataset.transition = kind;
     const transition = document.startViewTransition(
         () =>
             new Promise<void>((resolve) => {

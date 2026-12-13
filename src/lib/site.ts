@@ -18,7 +18,7 @@ export const AUTHOR = {
     x: "https://x.com/robdobflob",
     xHandle: "@robdobflob",
     linkedin: "https://linkedin.com/in/robert05",
-    substack: "https://substack.com/@robertyzhang",
+    substack: "https://robertyzhang.substack.com",
     instagram: "https://instagram.com/robert.zhang_",
 } as const;
 

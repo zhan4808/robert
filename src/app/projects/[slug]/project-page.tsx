@@ -89,7 +89,7 @@ export default function ProjectPage({
                 id="main"
                 tabIndex={-1}
                 // A slide from a neighbouring project already brings the page in; otherwise it fades up.
-                className={`${FRAME} px-6 pt-14 font-geistSans outline-none sm:pt-20 ${
+                className={`${FRAME} px-6 pt-14 outline-none sm:pt-20 ${
                     arrivedSliding ? "" : "animate-page-in motion-reduce:animate-none"
                 }`}
             >

@@ -104,27 +104,17 @@ const Cited = ({ source, children }: { source: string; children: React.ReactNode
     const activate = () => go(members?.[0] ?? src);
 
     return (
-        <span
-            className="relative inline-block"
-            // Drives the prose dim in globals.css. Needed because :hover alone is
-            // lost the moment the cursor moves onto the open card, which is a
-            // descendant — the pill would stay lit while the prose snapped back.
-            data-cited-open={open ? "true" : undefined}
-            onMouseEnter={show}
-            onMouseLeave={hide}
-        >
+        <span className="relative inline-block" onMouseEnter={show} onMouseLeave={hide}>
             <button
                 type="button"
                 onClick={activate}
                 onFocus={show}
                 onBlur={hide}
                 aria-label={`${src.name}, ${src.role}`}
-                // A plain underline marks the mention; it darkens on hover, focus, or while the card is open.
-                className={`cursor-pointer inline align-baseline underline decoration-1 underline-offset-[5px] transition-[text-decoration-color] duration-150 focus-ring focus-visible:decoration-2 ${
-                    open
-                        ? "decoration-foreground text-foreground"
-                        : "decoration-faint hover:decoration-foreground hover:text-foreground focus-visible:decoration-foreground focus-visible:text-foreground"
-                }`}
+                // A dotted underline marks a mention (a card, then the source); it turns koi on hover, focus, or while the
+                // card is open, like every link. data-open holds the colour while the cursor is on the card.
+                data-open={open ? "true" : undefined}
+                className="mention inline cursor-pointer align-baseline focus-ring"
             >
                 {children}
             </button>

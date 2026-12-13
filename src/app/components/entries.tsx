@@ -32,7 +32,7 @@ export function shortDate(date: string) {
 export function KindTag({ kind, className = "" }: { kind: Kind; className?: string }) {
     const k = KINDS[kind];
     return (
-        <span className={`inline-flex items-center gap-2 text-small text-muted ${className}`}>
+        <span className={`inline-flex items-center gap-2 text-meta text-muted ${className}`}>
             <span aria-hidden className={`h-[6px] w-[6px] rounded-full ${k.dot}`} />
             <span className="max-sm:sr-only">{k.label}</span>
         </span>
@@ -44,7 +44,7 @@ const COUNT = ["", "one", "two", "three", "four", "five", "six", "seven", "eight
 const partsLabel = (n: number) => `${COUNT[n] ?? n} part${n === 1 ? "" : "s"}`;
 
 const TITLE =
-    "underline decoration-transparent decoration-1 underline-offset-[5px] transition-colors duration-150 group-hover:decoration-koi group-focus-visible:decoration-koi";
+    "underline decoration-transparent decoration-1 underline-offset-[5px] transition-colors duration-150 group-hover:text-koi group-hover:decoration-koi group-focus-visible:text-koi group-focus-visible:decoration-koi";
 
 /**
  * One line of a list: date, title, and (on the blog index) the kind on the right. The title firms its underline on
@@ -92,11 +92,11 @@ export function ProjectRow({ project, showYear = false }: { project: Project; sh
     );
 }
 
-/** A section heading over a list on the home page, with a quiet link to the rest on the right. */
+/** A quiet label over a list on the home page, with a link to the rest on the right. */
 export function ListHeading({ children, action }: { children: ReactNode; action?: ReactNode }) {
     return (
-        <div className="mb-3 flex items-baseline justify-between border-b border-hairline pb-3">
-            <h2 className="font-serif text-heading font-normal leading-none">{children}</h2>
+        <div className="mb-2 flex items-baseline justify-between text-meta">
+            <h2 className="font-normal text-muted">{children}</h2>
             {action}
         </div>
     );
@@ -104,12 +104,25 @@ export function ListHeading({ children, action }: { children: ReactNode; action?
 
 const ROW = "grid grid-cols-[4rem_1fr_auto] items-baseline gap-x-5";
 
+const COMPACT_ROW = "grid grid-cols-[4rem_1fr] items-baseline gap-x-5";
+
 /**
  * One line of the combined index: date, title and what it is. Posts and projects share the same row. A series is
  * its name, how many parts it has, and a line for each part underneath, each linking to its post. In a list with no
  * year headings, `latestYear` marks a list with no year headings, so every date carries its year ("Dec '26").
+ * `compact` (the home page) drops the kind and the series' parts: date and title only.
  */
-export function EntryRow({ entry, bare = false, latestYear }: { entry: Entry; bare?: boolean; latestYear?: number }) {
+export function EntryRow({
+    entry,
+    bare = false,
+    latestYear,
+    compact = false,
+}: {
+    entry: Entry;
+    bare?: boolean;
+    latestYear?: number;
+    compact?: boolean;
+}) {
     const month = shortDate(entry.date);
     const when =
         latestYear === undefined
@@ -122,37 +135,42 @@ export function EntryRow({ entry, bare = false, latestYear }: { entry: Entry; ba
             href={entry.href}
             target={entry.external ? "_blank" : undefined}
             rel={entry.external ? "noopener noreferrer" : undefined}
-            className={`group ${ROW} py-2 focus-ring`}
+            className={`group ${compact ? COMPACT_ROW : ROW} py-2 focus-ring`}
         >
-            <span className="text-small tabular-nums text-muted">{when}</span>
-            <span className="min-w-0 text-body leading-snug">
+            <span className="text-meta tabular-nums text-muted">{when}</span>
+            <span className="min-w-0 text-ui leading-snug">
                 <span className={TITLE}>{entry.title}</span>
-                {entry.parts && <span className="ml-2 text-small text-muted">{partsLabel(entry.parts.length)}</span>}
+                {entry.parts && (
+                    <span className="ml-2 whitespace-nowrap text-meta text-muted">
+                        {partsLabel(entry.parts.length)}
+                    </span>
+                )}
             </span>
-            <KindTag kind={entry.kind} />
+            {!compact && <KindTag kind={entry.kind} />}
         </Link>
     );
-    const row = entry.parts ? (
-        <div>
-            {head}
-            <div className={`${ROW} -mt-1 pb-2`}>
-                <ol aria-label={`Parts of ${entry.title}`} className="col-start-2 flex flex-col gap-1 pl-4">
-                    {entry.parts.map((p) => (
-                        <li key={p.href}>
-                            <Link
-                                href={p.href}
-                                className="group inline-flex gap-2 text-small leading-snug text-muted transition-colors duration-150 hover:text-foreground focus-ring"
-                            >
-                                <span className="tabular-nums">{p.part}</span>
-                                <span className={TITLE}>{p.title}</span>
-                            </Link>
-                        </li>
-                    ))}
-                </ol>
+    const row =
+        entry.parts && !compact ? (
+            <div>
+                {head}
+                <div className={`${ROW} -mt-1 pb-2`}>
+                    <ol aria-label={`Parts of ${entry.title}`} className="col-start-2 flex flex-col gap-1 pl-4">
+                        {entry.parts.map((p) => (
+                            <li key={p.href}>
+                                <Link
+                                    href={p.href}
+                                    className="group inline-flex gap-2 text-meta leading-snug text-muted transition-colors duration-150 hover:text-foreground focus-ring"
+                                >
+                                    <span className="tabular-nums">{p.part}</span>
+                                    <span className={TITLE}>{p.title}</span>
+                                </Link>
+                            </li>
+                        ))}
+                    </ol>
+                </div>
             </div>
-        </div>
-    ) : (
-        head
-    );
+        ) : (
+            head
+        );
     return bare ? row : <li>{row}</li>;
 }

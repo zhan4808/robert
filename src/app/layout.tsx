@@ -5,6 +5,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { ThemeProvider } from "next-themes";
 import { AUTHOR, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE_TEMPLATE, SITE_URL } from "../lib/site";
 import JsonLd from "./components/json-ld";
+import RouteSettle from "./components/route-settle";
 import { typefaceClassNames } from "./typefaces";
 
 export const metadata: Metadata = {
@@ -63,6 +64,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 {/* Paper by default; the toggle's choice is kept. */}
                 <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="theme">
                     {children}
+                    <RouteSettle />
                 </ThemeProvider>
                 {/* Vercel Web Analytics: page views, referrers and countries, no cookies. */}
                 <Analytics />

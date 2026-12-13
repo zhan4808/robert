@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import type { MouseEvent } from "react";
 import { flushSync } from "react-dom";
+import { pushWithTransition } from "../../lib/view-transition";
 import ThemeIcon from "./theme-icon";
 
 const LINKS = [
@@ -19,7 +20,18 @@ const LINKS = [
  */
 export default function TopNav() {
     const pathname = usePathname();
+    const router = useRouter();
     const { resolvedTheme, setTheme } = useTheme();
+
+    /**
+     * Moving between sections fades the page out and the next one in, rather than cutting. A click that asks for a
+     * new tab or window, or one on the page already open, is left to the browser.
+     */
+    const go = (e: MouseEvent<HTMLAnchorElement>, href: string) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || pathname === href) return;
+        e.preventDefault();
+        pushWithTransition(router, href, "fade");
+    };
 
     /**
      * Switches theme inside a view transition: the new theme is revealed in a circle that grows out of the toggle
@@ -67,13 +79,14 @@ export default function TopNav() {
 
     return (
         <header className="mx-auto w-full max-w-column px-6 pt-8 sm:pt-12">
-            <nav aria-label="Main" className="flex items-center gap-5 text-small">
+            <nav aria-label="Main" className="flex items-center gap-5 text-meta tracking-[-0.01em]">
                 {LINKS.map(({ label, href }) => {
                     const on = active(href);
                     return (
                         <Link
                             key={href}
                             href={href}
+                            onClick={(e) => go(e, href)}
                             aria-current={on ? "page" : undefined}
                             className={`relative focus-ring transition-colors duration-150 ${
                                 on ? "text-foreground" : "text-muted hover:text-foreground"

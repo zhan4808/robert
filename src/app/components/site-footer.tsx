@@ -18,7 +18,7 @@ const LINKS = [
 export default function SiteFooter() {
     return (
         <footer className="mx-auto w-full max-w-column px-6 pb-14 pt-20">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-hairline pt-5 text-small text-muted">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-hairline pt-5 text-meta text-muted">
                 <span>{AUTHOR.name}</span>
                 <p>
                     {LINKS.map(({ label, href }, i) => {

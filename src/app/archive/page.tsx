@@ -16,12 +16,12 @@ export default function Archive() {
             <main
                 id="main"
                 tabIndex={-1}
-                className="mx-auto flex w-full max-w-column flex-col gap-14 px-6 pb-24 pt-14 outline-none sm:pt-20"
+                className="mx-auto flex w-full max-w-column animate-page-in flex-col gap-14 px-6 pb-24 pt-14 outline-none motion-reduce:animate-none sm:pt-20"
             >
                 <header className="flex flex-col gap-4">
-                    <h1 className="font-serif text-title-sm font-normal sm:text-title">Archive</h1>
-                    <p className="-mt-2 font-serif text-subtitle italic text-muted">every version of this site.</p>
-                    <p className={`max-w-[32rem] font-geistSans text-body leading-compact [text-wrap:pretty] ${MUTED}`}>
+                    <h1 className="font-serif text-display font-normal">Archive</h1>
+                    <p className="-mt-2 font-serif text-lede italic text-muted">every version of this site.</p>
+                    <p className={`max-w-[32rem] text-ui leading-intro [text-wrap:pretty] ${MUTED}`}>
                         Six designs since 2023. Each one was checked out from its commit, run again, and photographed at
                         1440 and 375 wide.
                     </p>

@@ -54,7 +54,7 @@ export default function BlogIndex({ years }: { years: [number, Entry[]][] }) {
 
     return (
         <>
-            <div role="group" aria-label="Filter" className="flex flex-wrap gap-x-5 gap-y-2 text-small">
+            <div role="group" aria-label="Filter" className="flex flex-wrap gap-x-5 gap-y-2 text-meta">
                 {FILTERS.map((f) => {
                     const on = f === filter;
                     return (
@@ -90,7 +90,7 @@ export default function BlogIndex({ years }: { years: [number, Entry[]][] }) {
                             exit={{ opacity: 0 }}
                             transition={{ duration: 0.2 }}
                         >
-                            <h2 className="mb-2 border-b border-hairline pb-2 text-small font-medium tabular-nums text-muted">
+                            <h2 className="mb-2 border-b border-hairline pb-2 text-meta font-medium tabular-nums text-muted">
                                 {year}
                             </h2>
                             <ul>

@@ -4,35 +4,31 @@
 
 @layer components {
     /*
-     * When a citation is hovered or focused, the rest of the prose steps back so
-     * the mention is the only lit thing on the line. That contrast is what makes
-     * the pattern read; without it a bright pill just looks highlighted.
-     *
-     * Dims `color`, not `opacity` — a child cannot exceed its parent's opacity,
-     * so an opacity-dimmed container could never let the mention stay bright.
+     * Every link and mention is ink with a faint underline, and turns koi orange, text and line together, on hover.
+     * A solid underline goes somewhere; a dotted one (.mention) opens a card first.
      */
-    .cited-prose {
-        transition: color 180ms ease;
-    }
-    .cited-prose:has(button:hover),
-    .cited-prose:has(button:focus-visible),
-    /* Holds the dim while the cursor sits on an open card. */
-    .cited-prose:has([data-cited-open="true"]) {
-        color: color-mix(in srgb, var(--foreground-color) 32%, transparent);
-    }
-
-    /* Inline prose link: a faint underline that firms up on hover or focus. */
-    .ink-link {
+    .ink-link,
+    .mention {
         color: var(--foreground-color);
         text-decoration-line: underline;
         text-decoration-thickness: 1px;
         text-underline-offset: 4px;
-        text-decoration-color: color-mix(in srgb, var(--foreground-color) 28%, transparent);
-        transition: text-decoration-color 150ms ease;
+        text-decoration-color: color-mix(in srgb, var(--foreground-color) 25%, transparent);
+        transition:
+            color 160ms ease,
+            text-decoration-color 160ms ease;
         outline: none;
     }
+    .mention {
+        text-decoration-style: dotted;
+        text-decoration-color: color-mix(in srgb, var(--foreground-color) 55%, transparent);
+    }
     .ink-link:hover,
-    .ink-link:focus-visible {
+    .ink-link:focus-visible,
+    .mention:hover,
+    .mention:focus-visible,
+    .mention[data-open="true"] {
+        color: var(--koi-color);
         text-decoration-color: var(--koi-color);
     }
     .ink-link:focus-visible {
@@ -138,6 +134,32 @@
 @keyframes vt-drift-in {
     from {
         transform: translateX(-30%);
+    }
+}
+
+/* Between sections (the nav's tabs): the old page fades out as the new one fades in, while <main> rises a few pixels
+   into place (animate-page-in). Both halves share one curve and add their light, so anything the two pages share,
+   like the nav and the footer, holds perfectly still. */
+:root[data-transition="fade"]::view-transition-old(root),
+:root[data-transition="fade"]::view-transition-new(root) {
+    animation-duration: 0.3s;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    mix-blend-mode: plus-lighter;
+}
+:root[data-transition="fade"]::view-transition-old(root) {
+    animation-name: vt-fade-out;
+}
+:root[data-transition="fade"]::view-transition-new(root) {
+    animation-name: vt-fade-in;
+}
+@keyframes vt-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+@keyframes vt-fade-in {
+    from {
+        opacity: 0;
     }
 }
 

@@ -27,7 +27,13 @@ export default function KoiBanner() {
     // The koi steer by the pond's outline, read through a ref so a resize reshapes the pond without restocking it.
     const outlineRef = useRef<(x: number, y: number) => number>(() => -1);
     const stocking = useMemo(
-        () => ({ scale: 0.8, count: 3, outline: (x: number, y: number) => outlineRef.current(x, y) }),
+        // Two grown koi and one young one.
+        () => ({
+            scale: 0.8,
+            count: 2,
+            adult: [0.85, 1] as [number, number],
+            outline: (x: number, y: number) => outlineRef.current(x, y),
+        }),
         []
     );
     const isDark = useTheme().resolvedTheme === "dark";

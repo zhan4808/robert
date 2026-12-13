@@ -157,7 +157,13 @@ const PELLET_PAD = 14;
  * How a pond is stocked: koi size relative to the default, how many, and optionally the pond's outline as a signed
  * distance in px (negative inside, positive outside), which the koi steer by instead of the canvas rectangle.
  */
-export type Stocking = { scale?: number; count?: number; outline?: (x: number, y: number) => number };
+export type Stocking = {
+    scale?: number;
+    count?: number;
+    /** The grown koi's length as a share of the full size, low to high; 0.6 to 1 if not given. */
+    adult?: [number, number];
+    outline?: (x: number, y: number) => number;
+};
 
 export class World {
     constructor(private stocking: Stocking = {}) {}
@@ -193,7 +199,8 @@ export class World {
         this.koi = [];
         for (let i = 0; i < count + young; i++) {
             const isYoung = i >= count;
-            const length = baseLength * (isYoung ? rand(0.32, 0.45) : rand(0.6, 1));
+            const [lo, hi] = this.stocking.adult ?? [0.6, 1];
+            const length = baseLength * (isYoung ? rand(0.32, 0.45) : rand(lo, hi));
             const depthMax = isYoung ? 0.72 : 1;
             const heading = rand(0, TAU);
             const x = rand(W * 0.25, W * 0.75);

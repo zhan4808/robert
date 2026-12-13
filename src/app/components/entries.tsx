@@ -44,7 +44,7 @@ const COUNT = ["", "one", "two", "three", "four", "five", "six", "seven", "eight
 const partsLabel = (n: number) => `${COUNT[n] ?? n} part${n === 1 ? "" : "s"}`;
 
 const TITLE =
-    "underline decoration-transparent decoration-1 underline-offset-[5px] transition-colors duration-150 group-hover:decoration-koi group-focus-visible:decoration-koi";
+    "underline decoration-transparent decoration-1 underline-offset-[5px] transition-colors duration-150 group-hover:text-koi group-hover:decoration-koi group-focus-visible:text-koi group-focus-visible:decoration-koi";
 
 /**
  * One line of a list: date, title, and (on the blog index) the kind on the right. The title firms its underline on

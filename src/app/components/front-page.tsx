@@ -20,7 +20,7 @@ export default function FrontPage() {
     return (
         <section className="flex flex-col gap-5">
             <h1 className="font-serif text-display font-normal">Robert Zhang</h1>
-            <div className="cited-prose flex flex-col gap-4 text-ui leading-intro text-prose [text-wrap:pretty]">
+            <div className="flex flex-col gap-4 text-ui leading-intro text-prose [text-wrap:pretty]">
                 <p>
                     I just wrapped up six months at <Cited source="astera">Astera Labs</Cited> working on scale-up
                     fabrics for MoE inference and agents for physical design, and{" "}

@@ -44,7 +44,7 @@ For all but the very smallest messages, NCCL's default here is a ring ([part 2](
 
 <Diagram name="ring-allreduce" caption="Ring all-reduce on four GPUs: three steps to build one fully summed chunk per GPU, three more to pass them around." />
 
-Each step pays a fixed cost α (launching work, signalling the neighbour, waiting for its flag) plus the time to move one chunk. For a message of n bytes over links of bandwidth B:
+Each step pays a fixed cost α (signalling the neighbour and waiting for its flag) plus the time to move one chunk. Launching the kernel is a separate cost paid once per call. For a message of n bytes over links of bandwidth B:
 
 $$
 t \;\approx\; \underbrace{2(N-1)\,\alpha}_{\text{startup}} \;+\; \underbrace{\frac{2(N-1)}{N}\cdot\frac{n}{B}}_{\text{transfer}}

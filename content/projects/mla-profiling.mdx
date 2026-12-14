@@ -25,7 +25,7 @@ githubUrl: https://github.com/zhan4808/sglang
 - In a real decode step the weights come from HBM, and there my INT4 kernel is still slower than FP16 (0.89×). Under 8-way tensor parallelism each BMM's weights shrink to 2 MiB, so weight quantization has little left to win. I measured none of this inside an engine, and I did not measure a TP8-shaped BMM.
 - My INT4 weight kernel for MLA's two projection matmuls ran at 0.52× the speed of FP16 on an H100 (9.1 µs against 4.8 µs, graph-timed, batch size 1). A bytes-only roofline had predicted 3.9× faster, with only +0.05 perplexity.
 - A controlled test splits the loss. With FP16 forced to read from HBM, INT4 is 0.89×, so the unpacking kernel is the main problem. It takes about 2.1 to 2.7× longer than its memory traffic needs. The cache accounts for the rest of the drop to 0.52×. In a benchmark loop FP16's 16 MiB of weights sit in L2, and the L2 cliff falls between 32 and 40 MiB, not at the 50 MB on the spec sheet.
-- An INT8 kernel with no unpacking (W8A8) is 0.70× at the real 16 MiB shape and 1.4 to 1.5× faster than FP16 above the cliff. I did not run it with forced-HBM weights.
+- An INT8 kernel with no unpacking (W8A8) is 0.70× at the real 16 MiB shape and 1.4 to 1.5× faster than FP16 above the cliff, partly because its smaller copy still fits in L2. With six stacked layers, so INT8 streams too, the win drops to 1.17×. I did not run it with forced-HBM weights.
 - Default NCU flushes the cache, and per-launch event timing in eager mode is dominated by host launch overhead, so both hide the cache effect. I time microsecond kernels inside CUDA graphs.
 </Note>
 
@@ -119,7 +119,7 @@ githubUrl: https://github.com/zhan4808/sglang
 
   Below the cliff FP16 wins, including at the 16 MiB MLA shape, where W8A8 is 0.70×. Above it W8A8 is 1.4 to 1.5× faster than FP16, and it beats W4A16 at every size. Stacking several layers' 16 MiB weights into one graph shows the same crossover: FP16 wins at two layers (32 MiB) and W8A8 wins at three (48 MiB, 1.44×). That compares FP16 spilling against W8A8 still in cache. At three layers the INT8 copies total 24 MiB, below the sizes where FP16 was still served mostly from L2, and at six layers (48 MiB of INT8) the speedup falls to 1.17×.
 
-  At batch size 64 and up cuBLAS wins again (W8A8 0.35 to 0.50×). That is not the roofline. Arithmetic intensity at batch 64 is about 39 FLOP per byte against a ridge near 295 (about 590 for INT8), so the work is still memory-bound. The loss is my kernel's tile efficiency against cuBLAS, which I didn't diagnose.
+  At batch size 64 and up cuBLAS wins again (W8A8 0.35 to 0.50×). That is not the roofline. Arithmetic intensity at batch 64 is about 39 FLOP per byte with FP16 weights and still under 100 with INT8 weights, against ridges near 295 (FP16) and 590 (INT8), so the work is still memory-bound. The loss is my kernel's tile efficiency against cuBLAS, which I didn't diagnose.
 </Section>
 
 <Section id="serving" title="What this means in a real engine">

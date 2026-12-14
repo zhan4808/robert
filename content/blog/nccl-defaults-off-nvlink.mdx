@@ -57,7 +57,7 @@ Across two boxes NCCL keeps Ring/LL well into the megabyte range. The switch lan
 
 <Diagram name="chart-forced" caption="16 GPUs across two boxes over Ethernet, nccl-tests with each algorithm and protocol forced, log-log. Lower is better. NCCL's default is dashed." />
 
-Follow the lowest line left to right and you get three regions. Small messages want Tree/LL, because Tree crosses the slow link fewer times. The default uses Tree only for the very smallest sizes. Through the middle, forced Ring/LL128 was fastest, though NCCL leaves it off on these GPUs for reasons covered below. For large messages everything converges on the GPU's own PCIe link and Ring/Simple wins. The bump in the dashed line is where the default finally gives up on LL.
+Follow the lowest line left to right and you get three regions. Small messages want Tree/LL, because Tree crosses the slow link fewer times. The default uses Tree only for the very smallest sizes. Through the middle, forced Ring/LL128 was fastest, though NCCL leaves it off on these GPUs for reasons covered below. For large messages every option converges on the same bandwidth ceiling (part 1 explains why I can't pin it on the NIC or the GPU's PCIe link) and Ring/Simple wins. The bump in the dashed line is where the default finally gives up on LL.
 
 One more oddity: repeated Ring/LL runs across the two boxes fall into two clusters, with the same fixed cost and different throughput. One hop's LL sender runs at one of two speeds for the life of the process. Ring/Simple on the same NICs doesn't do this. A single launch can mislead you badly, which is another reason to keep LL out of the middle band.
 

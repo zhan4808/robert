@@ -11,7 +11,7 @@ updated: "2026-12-13"
 
 <Note title="summary">
 - My W8A8 Triton kernel on one H100 SXM5 is about 1.4 to 1.5× faster than cuBLAS FP16 on MLA-shaped weights above roughly 36 MiB and about 0.7× below it (speedup is bf16 or FP16 time divided by quantized time). Only the 96 and 128 MiB points compare HBM against HBM, and they give 1.37 and 1.43×.
-- The win is shape-specific. On Qwen3-8B at M = 1, gate and up win (1.28 and 1.30×) but qkv_proj (0.81×) and down_proj (0.54×) lose although both are above the line. Quantizing all five GEMMs makes the block 26% slower (173.6 against 138.1 µs). Quantizing only gate and up cuts it by 12%. These are warm-loop numbers, and the losses fit grid under-fill in my kernel, which I did not test.
+- The win is shape-specific. On Qwen3-8B at M = 1, gate and up win (1.28 and 1.30×) but qkv_proj (0.81×) and down_proj (0.54×) lose although both are above the line. Quantizing all five GEMMs makes the block 26% slower (173.6 against 138.1 µs). Quantizing only gate and up cuts it by 12%. These are warm-loop numbers, and I did not test the cause of the losses (grid under-fill and too few loads in flight per CTA are the candidates).
 - On a MoE layer, weight-only FP8 against a tuned bf16 baseline wins 1.76 to 1.90× at 128 tokens and below and loses past 263. Against vLLM's stock config the crossover reads 601, because vLLM ships no bf16 fused-MoE config for this shape on H100.
 </Note>
 
@@ -42,7 +42,7 @@ To isolate the cache, I kept the MLA head structure at batch size 1 and scaled t
 
 H100 has 50 MB of L2 on paper. The sweep brackets the flip between 32 and 40 MiB, and I use the 36 MiB midpoint as the effective capacity. Below it FP16's bytes came from cache, so INT8 saved traffic nobody was paying for and added an activation-quant launch plus a less tuned GEMM, giving 0.7×.
 
-Above the flip the picture is muddier than "1.4 to 1.5×" suggests. The INT8 copy is half the size, so between 36 and 72 MiB of FP16 weights it still fits in L2 in the warm loop. The 1.52 and 1.53× at 48 and 64 MiB therefore mix a streaming saving with INT8 read from L2 against FP16 read from HBM. Only the 96 and 128 MiB points, where the INT8 copy is 48 and 64 MiB, compare HBM against HBM, and they give 1.37 and 1.43×.
+Above the flip the picture is muddier than "1.4 to 1.5×" suggests. The INT8 copy is half the size, so between 36 and 72 MiB of FP16 weights it still fits in L2 in the warm loop. The 1.52 and 1.53× at 48 and 64 MiB therefore mix a streaming saving with INT8 read from L2 against FP16 read from HBM. Only the 96 and 128 MiB points, where the INT8 copy is 48 and 64 MiB, compare HBM against HBM, and they give 1.37 and 1.43×. Six stacked 16 MiB layers at the same 96 MiB total gave only 1.17× on the [MLA page](/projects/mla-profiling), so how the bytes are split across launches matters too.
 
 W4A16 loses at every size, even though it moves a quarter of FP16's bytes. A bigger batch doesn't rescue the 16 MiB shape either: W8A8 is 0.60 to 0.71× at batch 1 to 16 and worse beyond.
 
@@ -83,7 +83,7 @@ The kernel is the W8A8 Triton BMM from the [MLA profiling work](/projects/mla-pr
 
 An H100 SXM5 has 132 SMs, so these grids fill a quarter to three quarters of the chip. The per-CTA rate is nearly constant, 19 to 23 GB/s, across layers whose bytes per CTA differ by 3×. If each CTA streams at a roughly fixed rate, time follows K and not total bytes. o_proj and qkv_proj take the same 24 µs despite a 1.5× difference in total bytes, and down_proj has o_proj's 32 CTAs with 3× the K and takes 2.8× as long. The 24 µs floor holds at every M up to 64 because extra rows of M don't add CTAs. The 32-CTA layers pull only about 0.7 TB/s in aggregate (derived), a fifth of HBM peak. A per-CTA limit like this would fit each CTA keeping too few loads in flight, which I haven't checked.
 
-Gate and up have 96 CTAs, under a full wave, and still win, so under-fill alone doesn't decide the sign. The MLA BMM is the control, with 128 heads times at least four N tiles, so at least 512 CTAs.
+Gate and up have 96 CTAs, under a full wave, and still win, so under-fill alone doesn't decide the sign. The MLA BMMs are only a partial control: the first (N = 512) runs 128 heads times at least four N tiles, so at least 512 CTAs, but the second (N = 128) runs one tile per head, so 128.
 
 The test is a split-K variant of the same kernel, as in the [SplitK Triton W4A16 paper](https://arxiv.org/abs/2402.00025), which reports an average 65% speedup on A100 and 124% on H100 over a data-parallel kernel on skinny shapes. If the hypothesis holds, down_proj should fall toward the 24 µs of the other K = 4096 layers and the floors should drop. NCU's grid size and SM throughput would also show it directly.
 

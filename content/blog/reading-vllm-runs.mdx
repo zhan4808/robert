@@ -51,7 +51,7 @@ For a throughput figure, send many more prompts than the concurrency cap, so req
 
 ## Why throughput goes flat
 
-When you sweep concurrency, throughput rises and then stops rising. There are only a handful of reasons, and one question separates them. Older releases named the cache metric `vllm:gpu_cache_usage_perc`, for example.
+When you sweep concurrency, throughput rises and then stops rising. There are only a handful of reasons, and one question separates them.
 
 <Diagram name="why-flat" caption="The first question to ask of a flat curve. Running requests come from vllm:num_requests_running on the /metrics endpoint." />
 
@@ -69,7 +69,7 @@ vLLM prints the KV pool size at startup, and in our runs the running count lande
 
 Beyond the cap you're measuring the queue. A layout that grows the pool can also win at high load even if each step is slower: two independent replicas each get their own pool, and for MLA models pipeline parallelism grows the pool while tensor parallelism doesn't ([part 3](/blog/pcie-vs-ethernet-scale-up)).
 
-If the cache fills mid-generation, vLLM preempts the most recently admitted request, frees its cache, and recomputes it later. That shows up as wasted prefill and latency spikes rather than as a cap, so watch `vllm:kv_cache_usage_perc` near 1 and the preemption counter going up.
+If the cache fills mid-generation, vLLM preempts the most recently admitted request, frees its cache, and recomputes it later. That shows up as wasted prefill and latency spikes rather than as a cap, so watch `vllm:kv_cache_usage_perc` (`vllm:gpu_cache_usage_perc` in older releases) near 1 and the preemption counter going up.
 
 The scheduler never runs more requests than `max_num_seqs`, whatever the cache allows. Its default depends on the vLLM version and the GPU, so read it from the startup log rather than trusting a table. The tell is a running count pinned at exactly that number.
 
@@ -111,7 +111,7 @@ Nsight Systems overhead is noticeable at one request, where a step is short, and
 
 ### The server
 
-Our vLLM version didn't log preemptions, and a slide deck of ours said "zero preemptions" right up until `/metrics` showed otherwise. Read `vllm:num_preemptions_total`, and for anything cache-related, watch the prefix-cache hit rate too.
+Our vLLM version didn't print preemptions to its log, and a slide deck of ours said "zero preemptions" right up until `/metrics` showed otherwise. Read `vllm:num_preemptions_total`, and for anything cache-related, watch the prefix-cache hit rate too.
 
 Prefix caching plus a fixed random seed inflates low-concurrency points. Every sweep point resends the same seeded prompts, so blocks cached by earlier points hit. At low concurrency TTFT is mostly one prompt's prefill, so skipping it moves the number the most. Pass `--no-enable-prefix-caching` for synthetic sweeps.
 

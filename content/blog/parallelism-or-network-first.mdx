@@ -43,7 +43,7 @@ Each way of splitting a model puts a specific kind of traffic on the network, an
 
 By urgency: tensor parallelism blocks every layer of every token, expert parallelism blocks every MoE layer unless a fast fabric hides it, pipeline parallelism crosses once per stage, P/D once per turn, and replicas never. For the flags of the others, see the [vLLM](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html) and [SGLang](https://docs.sglang.io/) docs.
 
-<Diagram name="network-tiers" caption="The serving network hierarchy as of December 2026, and what belongs on each tier. Scale-up runs from NVLink 5 at 0.9 TB/s each way to NVLink 6 at 1.5 or 1.8 TB/s (NVIDIA publishes both). Scale-out is 400G to 1.6T NICs, front-end is NVIDIA's GB300 reference design, and fiber adds about 5 µs per km." />
+<Diagram name="network-tiers" caption="The serving network hierarchy as of December 2026, and what belongs on each tier. Scale-up runs from NVLink 5 at 0.9 TB/s each way to NVLink 6 at about 1.8 TB/s (half of NVIDIA's 3.6 TB/s bidirectional figure). Scale-out is 400G to 1.6T NICs, front-end is NVIDIA's GB300 reference design, and fiber adds about 5 µs per km." />
 
 ## Three couplings tie them together
 

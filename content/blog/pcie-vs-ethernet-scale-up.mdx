@@ -33,11 +33,11 @@ The two racks ran different vLLM scheduler settings (one with async scheduling, 
 
 ## Inside one box, nothing changes
 
-Per-call all-reduce latency on 8 local GPUs matched on both racks at every size. End-to-end throughput of the two single boxes did differ, and I traced it to the scheduler setting rather than the hardware.
+Per-call all-reduce latency on 8 local GPUs matched on both racks at every size. End-to-end throughput of the two single boxes did differ. Since the all-reduce matched, the different scheduler settings are the likely cause, but I never reran them aligned to confirm it.
 
 ## Across boxes, PCIe is much cheaper per call
 
-In NCCL's per-call numbers, a hop between the boxes over the PCIe fabric cost a small fraction of an Ethernet crossing. At large message sizes the two converge, for the same reason as in part 1: each GPU's own PCIe link is the bottleneck either way. The whole difference lives in the decode range.
+In NCCL's per-call numbers, a hop between the boxes over the PCIe fabric cost a small fraction of an Ethernet crossing. At large message sizes the two converge on a similar ceiling. The whole difference lives in the decode range.
 
 This is part 1's startup term again, with a much smaller fixed cost for the steps that leave the box. It compounds, because a 16-GPU tensor-parallel decode step makes on the order of a hundred all-reduces. A ring all-reduce over 16 GPUs takes 2(N-1) = 30 sequential steps. The ring crosses between boxes at only two links, but every link moves data in every step, so each of the 30 steps waits on the slower cross-box link. Tree needs far fewer sequential crossings, which is why [part 2](/blog/nccl-defaults-off-nvlink) found it winning at small sizes over Ethernet. The cheaper the crossing, the less that choice matters.
 

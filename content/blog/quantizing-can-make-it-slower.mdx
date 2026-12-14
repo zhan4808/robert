@@ -1,25 +1,27 @@
 ---
 title: Quantizing a Layer Can Make It Slower
 shortTitle: Quantizing Can Make It Slower
-subtitle: my INT8 Triton kernel beats cuBLAS on big weights and loses on ones that fit in L2, and a weight-only MoE kernel that only wins at small batches
+subtitle: where my INT8 Triton kernel beats cuBLAS on an H100 and where it loses, and a weight-only MoE kernel that only wins at small batches
 date: July 2026
 year: 2026
 order: -6
 kind: technical
-updated: "2026-12-14"
+updated: "2026-12-13"
 ---
 
 <Note title="summary">
-- This is about my kernels on one H100 SXM5, not about quantization in general. A tuned production FP8 path (vLLM) served Qwen3-8B faster than bf16 at every concurrency I tried.
-- My W8A8 Triton kernel is about 1.4 to 1.5× faster than cuBLAS FP16 on MLA-shaped weights above about 36 MiB and about 0.7× below it. The flip sits between 32 and 48 MiB.
-- On Qwen3-8B's five block GEMMs at M = 1, quantizing all five makes the block 26% slower (173.6 against 138.1 µs). Quantizing only gate and up makes it 12% faster. These are warm-loop numbers.
-- The qkv, o_proj and down_proj losses look like M = 1 grid under-fill in my kernel, an untested hypothesis. A split-K variant would test it.
-- On a MoE layer, weight-only quantization against a tuned bf16 baseline wins 1.76 to 1.90× at 128 tokens and below, and loses past a crossover at 263 tokens.
+- This is about my kernels on one H100 SXM5, not about quantization in general. vLLM's FP8 path ran 1.22 to 1.43× faster than bf16 on Qwen3-8B across the batch sizes I swept.
+- Speedups below are bf16 time divided by quantized time, so above 1 the quantized kernel is faster. My W8A8 Triton kernel is 1.4 to 1.5× faster than cuBLAS FP16 on MLA-shaped weights above about 36 MiB and about 0.7× below it. The flip sits between 32 and 40 MiB.
+- That win is shape-specific as well as size-specific. On Qwen3-8B at M = 1, gate and up win (1.28 and 1.30×) but qkv_proj (0.81×) and down_proj (0.54×) lose even though both are above the line. Quantizing all five GEMMs makes the block 26% slower (173.6 against 138.1 µs). Quantizing only gate and up cuts it by 12%. These are warm-loop numbers.
+- The qkv, o_proj and down_proj losses fit M = 1 grid under-fill in my kernel (32 to 48 CTAs on 132 SMs, no split-K). I haven't run a split-K variant or a profiler on them, so that stays a hypothesis.
+- On a MoE layer, weight-only FP8 against a tuned bf16 baseline wins 1.76 to 1.90× at 128 tokens and below, and loses past a crossover at 263 tokens.
 </Note>
 
-Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that holds on an H100. I ended up with a Triton kernel that is about 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones.
+Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that holds on an H100. My INT8 Triton kernel came out about 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones.
 
-Halving the bytes only helps if bytes were the cost. When a weight matrix fits in L2, FP16 already reads it from cache and my INT8 kernel's extra work makes it slower. Everything in the dense sections below is one operator at a time in a warm loop. A real decode step reads each layer's weights once, with the rest of the model passing through L2 in between, so in serving the weights stream from HBM. Where that changes a row I say so. A mixture-of-experts layer gave the same shape of answer once I'd fixed five broken comparisons: weight-only quantization wins at small token counts and loses past a crossover.
+Two caveats up front. The win depends on matrix shape as well as size: on Qwen3-8B, my kernel loses on two of the four layers above the size line. And my kernel is naive next to production code. vLLM's FP8 path ran 1.22 to 1.43× faster than bf16 on Qwen3-8B across the batch range I swept in an earlier serving study. So this post is about how a simple INT8 kernel behaves and why it loses where it does, not a rule for what to deploy.
+
+Halving the bytes only helps if bytes were the cost. When a weight matrix fits in L2, FP16 already reads it from cache and my INT8 kernel's extra work makes it slower. The dense sections time one operator at a time in a warm loop. A real decode step streams each layer's weights from HBM, and where that changes a row I say so. A mixture-of-experts layer gave the same shape of answer once I'd fixed five broken comparisons.
 
 This builds on [profiling MLA's absorbed-projection BMMs on H100](/projects/mla-profiling), where an INT4 kernel lost to FP16. That page has the INT4 analysis and the cache measurements. Here I only need its conclusion: unpacking 4-bit values caps a weight-only kernel's speed, and an INT8 kernel that never converts avoids the cap.
 
@@ -32,43 +34,45 @@ A weight-only kernel stores weights in low precision but multiplies in FP16, so 
 - the inner loop is an INT8 × INT8 dot into an INT32 accumulator on Hopper's integer tensor cores
 - the epilogue multiplies each output by its activation scale and weight scale, once
 
-Relative error against FP16 was about 0.009 with both operands quantized. All timings are CUDA-graph replays (20 launches per graph, median of 50 replays), and the W8A8 numbers include the activation-quant kernel.
+Relative error against FP16 was about 0.009 with both operands quantized. All timings are CUDA-graph replays (20 launches per graph, median of 50 replays), and the W8A8 numbers include the activation-quant kernel. Speedup always means bf16 or FP16 time divided by W8A8 time.
 
 ## Sweeping the weight size across L2
 
-To isolate the cache, I kept the MLA head structure at batch size 1 and scaled the latent dimension, so the weight matrix grew from 8 MiB to 128 MiB. The full sweep is on the [project page](/projects/mla-profiling#w8a8). FP16 grows slowly up to 32 MiB, then jumps between 32 and 48 MiB as it falls out of L2 and starts streaming from HBM. W8A8 grows smoothly through the same range, because at INT8 those matrices are half the size and its cost is roughly proportional to the bytes it reads.
+To isolate the cache, I kept the MLA head structure at batch size 1 and scaled the latent dimension, so the weight matrix grew from 8 MiB to 128 MiB. The full sweep is on the [project page](/projects/mla-profiling#w8a8). FP16 grows slowly up to 32 MiB, then jumps between 32 and 40 MiB as it falls out of L2 and starts streaming from HBM. W8A8 grows smoothly through the same range, because at INT8 those matrices are half the size and its cost is roughly proportional to the bytes it reads.
 
-<Diagram name="l2-flip" caption="W8A8 against FP16 at batch 1 as the weight matrix grows. The sign flips between 32 and 48 MiB, right where H100's effective L2 runs out. Warm single-operator loop, graph-timed. Data from the project page." />
+<Diagram name="l2-flip" caption="W8A8 against FP16 at batch 1 as the weight matrix grows. The sign flips between 32 and 40 MiB, right where H100's effective L2 runs out. Warm single-operator loop, graph-timed. Data from the project page." />
 
-H100 has 50 MB of L2 on paper. The effective capacity I measured was about 36 MiB, consistent with the flip. Below it W8A8 is 0.7× of FP16 and above it 1.4 to 1.5×. Below the line FP16's bytes came from cache, so INT8 saved traffic nobody was paying for and added an activation-quant launch plus a less tuned GEMM. Above the line the saved bytes are real HBM reads, and because nothing in the inner loop converts, the saving shows up as latency.
+H100 has 50 MB of L2 on paper. The sweep brackets the flip between 32 and 40 MiB, and I use 36 MiB, the midpoint, as the effective capacity. Below the flip W8A8 is 0.7× of FP16 and above it 1.4 to 1.5×. Below the line FP16's bytes came from cache, so INT8 saved traffic nobody was paying for and added an activation-quant launch plus a less tuned GEMM. Above the line the saved bytes are real HBM reads, and because nothing in the inner loop converts, the saving shows up as latency.
 
 W4A16 loses at every size, even though it moves a quarter of FP16's bytes. A bigger batch doesn't rescue the 16 MiB shape either. W8A8 is 0.60 to 0.71× at batch 1 to 16 and worse beyond that, where cuBLAS is very strong and this shape gives the INT8 tiles little math per byte.
 
 ## How this squares with Marlin
 
-[Marlin](https://github.com/IST-DASLab/marlin) reports close to the ideal speedup for INT4 weight-only kernels (3.87× once group-scale overhead is counted) up to batch sizes of 16 to 32, measured on an A10. My W4A16 kernel is a different and much simpler design, so its loss says nothing about Marlin's. I didn't run an INT4 Marlin-class kernel on these dense shapes on an H100, and that is the comparison this post is missing. The only Marlin-family kernel I measured is the FP8 weight-only one in the MoE comparison below.
+[Marlin](https://github.com/IST-DASLab/marlin) reports close to the ideal speedup for INT4 weight-only kernels (3.87× once group-scale overhead is counted) up to batch sizes of 16 to 32, measured on an A10. My W4A16 kernel is a different and much simpler design, so its loss says nothing about Marlin's. I didn't run an INT4 Marlin-class kernel on these dense shapes on an H100, which is a gap. The only Marlin-family kernel I measured is the FP8 weight-only one in the MoE comparison below.
 
 ## Qwen3-8B, layer by layer
 
 A model's layers have different sizes, so the cache line should cut through them. I ran the same W8A8 design (with a fused activation-quant kernel) against cuBLAS bf16 on the five projection GEMMs in a Qwen3-8B block at M = 1, which is single-sequence decode. These are warm-loop timings like the sweep above.
 
-| layer | bf16 weights | bf16 | W8A8 | W8A8 / bf16 |
+| layer | bf16 weights | bf16 | W8A8 | speedup (bf16 / W8A8) |
 |---|---|---|---|---|
-| qkv_proj | 48 MiB | 20.1 µs | 24.9 µs | 1.24 |
-| o_proj | 32 MiB | 8.9 µs | 24.1 µs | 2.70 |
-| gate_proj | 96 MiB | 36.0 µs | 28.1 µs | 0.78 |
-| up_proj | 96 MiB | 36.3 µs | 28.0 µs | 0.77 |
-| down_proj | 96 MiB | 36.9 µs | 68.5 µs | 1.86 |
+| qkv_proj | 48 MiB | 20.1 µs | 24.9 µs | 0.81× |
+| o_proj | 32 MiB | 8.9 µs | 24.1 µs | 0.37× |
+| gate_proj | 96 MiB | 36.0 µs | 28.1 µs | 1.28× |
+| up_proj | 96 MiB | 36.3 µs | 28.0 µs | 1.30× |
+| down_proj | 96 MiB | 36.9 µs | 68.5 µs | 0.54× |
+
+Speedups are derived from the two time columns.
 
 Only o_proj sits under the 36 MiB line. In the warm loop bf16 reads its 32 MiB from L2 in under 9 µs. The other four were already above the line, so their bf16 times are close to HBM-bound (96 MiB at the H100's 3.35 TB/s peak takes about 30 µs, against 36 µs measured, which is derived arithmetic). In serving, o_proj's bf16 time would rise to roughly 10 µs or more because its weights would stream too. W8A8 would still lose there, because its 24 µs doesn't depend on where the bytes come from. W8A8 takes about 24 µs on both o_proj and qkv_proj at every M up to 64, far above the roughly 5 µs that o_proj's 16 MiB of INT8 weights would need at HBM peak. So the o_proj loss is mostly my kernel, with the cache a minor part of it.
 
 gate_proj and up_proj are three times larger than o_proj, and W8A8 wins on both by about 1.3×. That win holds up to 32 tokens and is gone by 64.
 
-Being above the line is necessary, not sufficient. qkv_proj and down_proj are both over it and both lose.
+Being above the line is necessary, not sufficient. qkv_proj and down_proj are both over it and both lose, so the 1.4 to 1.5× from the MLA sweep does not transfer to every large matrix.
 
 ### A hypothesis for the losses: grid under-fill at M = 1
 
-None of what follows is tested. At M = 1 a data-parallel GEMM kernel has one tile row, so the grid is only N / BLOCK_N CTAs, each looping over all of K. The shapes follow from the table: qkv_proj is 4096 × 6144, o_proj is 4096 × 4096, gate and up are 4096 × 12288, and down_proj is 12288 × 4096 (K × N). Assuming BLOCK_N is 128, the grids are:
+At M = 1 a data-parallel GEMM kernel has one tile row, so the grid is only N / BLOCK_N CTAs, each looping over all of K. The kernel is the W8A8 Triton BMM from the [MLA profiling work](/projects/mla-profiling), with no split-K. Its M ≤ 16 config is BLOCK_M = 16, BLOCK_N = 128, BLOCK_K = 64, 4 warps, 4 stages, autotuned once at the MLA shape and not retuned per layer. The Qwen3 shapes are qkv_proj 4096 × 6144, o_proj 4096 × 4096, gate and up 4096 × 12288, and down_proj 12288 × 4096 (K × N). The grids below are computed from that config and the shapes, not read from a profiler run on the Qwen3 layers.
 
 | layer | K | N | CTAs at BLOCK_N = 128 | W8A8 |
 |---|---|---|---|---|
@@ -77,35 +81,37 @@ None of what follows is tested. At M = 1 a data-parallel GEMM kernel has one til
 | gate / up | 4096 | 12288 | 96 | 28.0 µs |
 | down_proj | 12288 | 4096 | 32 | 68.5 µs |
 
-An H100 SXM5 has 132 SMs, so these grids fill between a quarter and three quarters of the chip with one CTA per SM, and there is no split along K. That would explain two things I couldn't before. Time follows K more than bytes: o_proj and qkv_proj take the same 24 µs at K = 4096 despite a 1.5× difference in bytes, and down_proj has the same 32 CTAs as o_proj with 3× the K and takes 2.8× as long. And a roughly 24 µs floor appears at every M up to 64, since extra rows of M don't add CTAs. It doesn't explain everything. gate and up have three times o_proj's CTAs and are barely faster, so the per-CTA K loop clearly matters too.
+An H100 SXM5 has 132 SMs, so these grids fill between a quarter and three quarters of the chip with one CTA per SM. That would explain three things. Time follows K more than bytes: o_proj and qkv_proj take the same 24 µs at K = 4096 despite a 1.5× difference in bytes, and down_proj has the same 32 CTAs as o_proj with 3× the K and takes 2.8× as long. A roughly 24 µs floor appears at every M up to 64, since extra rows of M don't add CTAs. And gate and up, with three times o_proj's CTAs and the same K, take 28 µs against 24, because each CTA still does the same K loop.
 
-The experiment that would confirm it is a split-K or stream-K variant of the same kernel, as in the [SplitK Triton W4A16 paper](https://arxiv.org/abs/2402.00025), which reports gains on skinny, small-M shapes, largest on H100. If the hypothesis holds, down_proj should fall toward the 24 µs of the other K = 4096 layers and the o_proj and qkv_proj floors should drop. If they don't move, the cause is something else, such as the per-tile loop or the activation-quant launch. NCU's launch grid size and achieved SM utilization on the current kernel would also show the under-fill directly.
+The MLA BMM is the control. It has 128 heads, so its grid is H × cdiv(N, 128), at least 128 CTAs, close to a full wave on 132 SMs, and that is the shape where the kernel gets 1.4 to 1.5× above the L2 line.
+
+The test is a split-K or stream-K variant of the same kernel, as in the [SplitK Triton W4A16 paper](https://arxiv.org/abs/2402.00025), which reports an average 65% speedup on A100 and 124% on H100 over a data-parallel kernel on skinny shapes. If the hypothesis holds, down_proj should fall toward the 24 µs of the other K = 4096 layers and the o_proj and qkv floors should drop. If not, the cause is something else, such as the per-tile loop or the activation-quant launch. NCU's grid size and SM utilization would also show it directly. I haven't run either.
 
 ### Totals
 
-Add up the five GEMMs at M = 1 and bf16 takes 138.1 µs per block. Quantizing all five takes 173.6 µs, about 26% slower, and most of that is down_proj. Quantizing only gate and up takes 121.9 µs, about 12% faster than bf16. These totals use warm-loop bf16 times and only o_proj's would change in serving, so I'd expect the picture to hold. I haven't measured it with a full decode step.
+Add up the five GEMMs at M = 1 and bf16 takes 138.1 µs per block. Quantizing all five takes 173.6 µs, about 26% slower, and most of that is down_proj. Quantizing only gate and up takes 121.9 µs, about 12% less time than bf16. These totals use warm-loop bf16 times and only o_proj's would change in serving, so I'd expect the picture to hold. I haven't measured it with a full decode step.
 
 ## The activation quant has to be fused
 
-My first Qwen3 version quantized activations with about six PyTorch launches, and W8A8 lost on every shape at every M, including gate and up, where it was 1.26× slower than bf16. Fusing activation quant into one Triton kernel is what turned gate and up into 0.78×. At decode sizes a GEMM takes tens of microseconds, so a handful of extra launches is enough to erase the whole byte saving.
+My first Qwen3 version quantized activations with about six PyTorch launches, and W8A8 lost on every shape at every M, including gate and up, where it was 1.26× slower than bf16. Fusing activation quant into one Triton kernel is what turned gate and up from losses into 1.3× wins. At decode sizes a GEMM takes tens of microseconds, so a handful of extra launches is enough to erase the whole byte saving.
 
 ## Measure on the GPU you're serving on
 
-I tried to turn this into an automatic per-layer choice, seeding the cost model with the ratios from the MLA sweep. Those ratios said W8A8 wins whenever weights stream from HBM, which the Qwen3 table contradicts for this kernel. The seeded policy over-quantized and came out 19% slower than plain bf16 in decode. Replacing the seed with a short GEMM sweep run on the serving GPU at startup brought it to 9% faster than bf16, matching the best per-layer choice at every M I tested.
+I tried to turn this into an automatic per-layer choice, seeding the cost model with the ratios from the MLA sweep. Those ratios said W8A8 wins whenever weights stream from HBM, which the Qwen3 table contradicts for this kernel. In my earlier Qwen3-8B serving study, a cost model seeded that way routed 19% slower than bf16, and replacing the seed with a short sweep on the serving GPU at startup made it match the best per-layer choice. Those were end-to-end router runs, so I don't combine them with the kernel timings above.
 
 ## The same question on a MoE layer
 
-I asked the same question of a mixture-of-experts layer: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) with weight-only 8-bit weights and 16-bit activations (W8A16) in a fused-MoE kernel. The first rounds used the INT8 weight-only path in FlagGems. The final comparison below used an FP8-weight kernel, vLLM's Marlin FP8 path, timed the same way. It took five wrong answers to get a right one, and none of them came from quantization itself.
+I asked the same question of a mixture-of-experts layer: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) with weight-only 8-bit weights and 16-bit activations (W8A16) in a fused-MoE kernel. The first rounds used the INT8 weight-only path in FlagGems. The final comparison below used an FP8-weight kernel, vLLM 0.20.2's Marlin FP8 path, timed the same way. I compared weight-only kernels because that was the path with the conversion problem. I did not run a native FP8 W8A8 MoE kernel, so nothing here says how one would do. It took five wrong answers to get a right one, and none of them came from quantization itself.
 
 - A proposed mixed-precision kernel reported more than 1,500 TFLOPS on an H100 whose dense FP16 peak is 989. It computed only the first 128 of the first GEMM's 28,672 output columns and stopped, with no SiLU, no up projection and no second GEMM.
 - FlagGems' shipped W8A16 path took a flat 8.5 ms or so at every token count. A stale comment said Triton couldn't do a mixed-dtype dot, so every call converted all experts' INT8 weights to FP16 in PyTorch, about 10 GB of traffic. Converting each tile inside the loop, as the non-fused kernel already did, took 16 tokens from about 8.6 ms to 558 µs, against 971 µs for bf16.
 - Eager timing put the crossover near 230 tokens. CUDA-graph timing erased it.
 - From 256 to 2,048 tokens the graph-timed bf16 kernel's work grew 8x and its time 12x, so the big win at high token counts was against a baseline that wasn't behaving like a tuned kernel.
-- vLLM's bf16 kernel has no tuned config for this shape on H100 and falls back to `GROUP_SIZE_M=1`, which gives up L2 reuse. Setting it to 16 sped bf16 up 1.3 to 1.6x between 256 and 512 tokens.
+- vLLM 0.20.2 ships no bf16 fused-MoE config for E=8, N=14336 on H100 (I found only fp8_w8a8 and H200 entries), so its bf16 kernel falls back to `GROUP_SIZE_M=1`, which gives up L2 reuse. Setting it to 16 sped bf16 up 1.3 to 1.6x between 256 and 512 tokens.
 
-<Diagram name="baseline-speedup" caption="The same quantized kernel against two bf16 baselines. Against the original baseline the win grows at high token counts. Against vLLM's production kernel it shrinks and falls below parity between 512 and 1,024 tokens. CUDA-graph timing." />
+<Diagram name="baseline-speedup" caption="Quantized speedup (bf16 time over quantized time) against two bf16 baselines. Against the original baseline the win grows at high token counts. Against vLLM's stock fused_experts, with its default GROUP_SIZE_M=1, it shrinks and crosses parity near 601 tokens. The 263-token crossover uses GROUP_SIZE_M=16 and is not plotted. CUDA-graph timing." />
 
-Against a fair baseline, vLLM's bf16 kernel with that knob set and the SM clock locked, the FP8-weight W8A16 path is 1.76 to 1.90x faster at 128 tokens and below, and the crossover is 263 tokens. A roofline fit puts it at 334. The stock baseline had put it at 601, generous to quantization by a factor of two. Past the crossover the quantized path loses, about 0.6x at 2,048 tokens, for the same reason my W4A16 kernel loses above: a weight-only kernel converts every tile in the loop, and that conversion sets a compute ceiling below bf16's.
+Against a fair baseline, vLLM's bf16 kernel with that knob set and the SM clock locked, the FP8-weight W8A16 path is 1.76 to 1.90x faster at 128 tokens and below, and the crossover is 263 tokens. A roofline fit puts it at 334. The stock baseline had put it at 601, generous to quantization by a factor of two. Past the crossover the quantized path loses, about 0.6x at 2,048 tokens. There bf16 reaches 727 TFLOPS (73% of H100's 989 dense peak, derived) while the FP8-weight kernel and an emulated MXFP4 one both pin near 422. Two formats with different byte counts hitting the same ceiling points at the in-loop conversion to bf16, but I didn't profile issue slots to confirm it. At the 263-token crossover each expert sees only about 66 tokens (derived), where bf16 is still memory-bound, so the ceiling can't be the whole story there and I haven't isolated the rest.
 
 What caught each mistake was a number the measurement had to agree with. Before reading any timing now, I check that the output matches a reference, that achieved FLOPs and bytes per second are under the hardware's peaks, that the baseline's time grows no faster than its work, that the baseline is tuned for the shape, and that the fast path shows up once in a profiler trace.
 
@@ -113,8 +119,8 @@ What caught each mistake was a number the measurement had to agree with. Before 
 
 | regime | what to run |
 |---|---|
-| weights fit in effective L2 (about 36 MiB on H100) and stay resident, any batch size | bf16 or FP16. Don't quantize for speed with a kernel like mine. |
-| weights larger than effective L2, small batch | W8A8 with INT8 tensor cores and fused activation quant, if its grid fills the GPU at M = 1 (see the hypothesis above) |
+| weights fit in effective L2 (about 36 MiB on H100) and stay resident, any batch size | bf16 or FP16. This only happens in a warm microbenchmark, since serving evicts the weights between uses. |
+| weights larger than effective L2, small batch | my W8A8 kernel with fused activation quant wins when its grid fills the GPU at M = 1 (MLA, gate and up) and loses when it doesn't (qkv, down). In production, use a tuned FP8 path first. |
 | compute-bound (large batch or many tokens) | bf16 or FP16, unless the INT8 pipeline is tuned for those shapes |
 | MoE experts, weight-only 8-bit | quantize below the crossover (about 260 tokens for Mixtral's experts on H100), measured against a baseline tuned for the shape |
 
@@ -122,10 +128,10 @@ If you're quantizing to fit a model at all, keep doing it. This post is only abo
 
 ## Caveats
 
-All of this is on one H100 SXM5, with each GEMM timed alone in a warm loop. The effective L2 capacity of 36 MiB was measured with nothing else running. In a full decode step a layer's weights don't stay in L2 between uses, so the L2-resident rows describe isolated operators, and in the Qwen3 table that means o_proj.
+All of this is on one H100 SXM5, with each GEMM timed alone in a warm loop. The 36 MiB figure is the midpoint of a 32 to 40 MiB bracket, measured with nothing else running. In a full decode step a layer's weights don't stay in L2 between uses, so the L2-resident rows describe isolated operators, and in the Qwen3 table that means o_proj.
 
-The W8A8 kernel is mine, in Triton, compared against cuBLAS. At high M it loses everywhere because it doesn't match cuBLAS's large-tile throughput, and at long K it loses even where the bytes favor it. The size of the o_proj loss is a property of my kernel as much as of the cache. The grid under-fill explanation above is a hypothesis I haven't tested. There is no INT4 Marlin-class baseline on the dense shapes.
+The W8A8 kernel is mine, in Triton, compared against cuBLAS. At high M it loses everywhere because it doesn't match cuBLAS's large-tile throughput, and at long K it loses even where the bytes favor it. The size of the o_proj loss is a property of my kernel as much as of the cache. The grid under-fill explanation is untested. There is no INT4 Marlin-class baseline on the dense shapes.
 
-On the same machine, [vLLM's FP8 W8A8 path](https://docs.vllm.ai/en/latest/features/quantization/llm_compressor/fp8/), which quantizes every layer, served Qwen3-8B faster than bf16 at every concurrency I tried. So the honest reading of this post is that a well-tuned quantized path wins on this hardware and a naive one can lose. The cache and conversion effects above are why a naive one loses, and the magnitudes will differ on other stacks.
+A tuned kernel behaves differently on the same kind of shape. In an earlier run on Qwen3.6-27B shapes (vLLM 0.20.2, CUTLASS FP8 W8A8, warm loop, M = 1), down_proj's matmul alone was 1.96× faster than bf16, and 0.98× once dynamic activation quantization was included. That is a different model and a different kernel, so it isn't a column for the Qwen3-8B table. It does suggest the 0.54× in my table is not inherent to INT8 down projections. A well-tuned quantized path wins on this hardware and a naive one can lose, and the magnitudes will differ on other stacks.
 
 *Dated by when the measurements were done, on an H100 in summer 2026. Written up in November and updated in December.*

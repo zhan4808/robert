@@ -6,15 +6,15 @@ date: December 10, 2026
 year: 2026
 order: -8
 kind: opinion
-updated: "2026-12-14"
+updated: "2026-12-13"
 ---
 
 <Note title="summary">
-- Decide the per-user speed you need first, then the parallelism, then the network. Each parallelism option has a floor tier set by its most latency-critical traffic.
+- A rack-scale domain's value is not monotonic in the per-user speed. On one DeepSeek-R1 benchmark (13 published points) it is cheaper per token only up to about 220 tokens/s per user at a 13% price premium, between about 70 and 200 at 30%, and between about 80 and 190 at 50%.
+- That benchmark is vendor-tuned and unrerunnable. On DeepSeek-V4-Pro the same GB300 rack gained 2.6x from software alone, and the cleanest rack-versus-node control (GB200 against B200) put the rack only 0 to 20% ahead. A published rack-versus-node gap measures tuning at least as much as the fabric, so the R1 edges are an example of the shape, not a rule.
+- What survives is the order of the questions. Decide the per-user speed first, then the parallelism, then the network. Each parallelism option has a floor tier set by its most latency-critical traffic.
 - The scale-up domain caps tensor parallelism's useful width and cheap decode expert parallelism, so a team that inherits its hardware runs that order backwards.
-- A rack-scale domain's value is not monotonic in the SLO. On one DeepSeek-R1 benchmark it is cheaper per token only up to about 215 tokens/s per user at a 13% price premium, and only between roughly 70 and 200 at 30%. These edges are interpolated from five published points and are R1's, not a rule.
-- On DeepSeek-V4-Pro, the one newer model with both rack and node runs, the GB300 rack's 2x lead traces mostly to a recipe only that rack received. The same hardware gained 2.6x from software alone.
-- Network capex is roughly 15 to 18% of cluster cost, so it moves cost per token by single digits. Throughput differences between fabrics can move it by 2 to 4x, but the public comparisons mix in recipe differences.
+- Scale-out network capex is roughly 15 to 18% of a GB300 cluster's cost. The scale-up network's cost sits inside the rack premium, which is what the cost curve prices.
 - Power, cooling and optics lead times now decide which tier many sites get.
 </Note>
 
@@ -22,7 +22,7 @@ In [my last post](/blog/what-inference-asks-of-scale-up) I argued that inference
 
 My answer: decide the per-user speed you need first, then the parallelism, then the network. Two things make that less obvious than it sounds. A bigger network tier isn't worth more at every speed. And in 2026 many operators don't get to run the order at all, because power and cooling decide what kind of network a site can have before anyone picks a model.
 
-Same disclosure as before: These are my views, built from public sources and my own published measurements, not Astera's or any other company's.
+Same disclosure as before. These are my views, built from public sources and my own published measurements, not Astera's or any other company's.
 
 One limit up front. The cost data below comes from a single benchmark matrix, SemiAnalysis's InferenceX, which is vendor-tuned and which nobody outside can rerun. Its site currently carries a banner calling that deployment unofficial. Treat every exact value here as provisional.
 
@@ -30,25 +30,22 @@ One limit up front. The cost data below comes from a single benchmark matrix, Se
 
 Each way of splitting a model puts a specific kind of traffic on the network, and the most latency-critical part of it decides the slowest tier it can live on:
 
-| Option | What crosses the network | Slowest tier that works | Wins when |
-|---|---|---|---|
-| Independent replicas | nothing per token (weights when scaling up) | front-end | the model fits the smallest group that meets the per-token target |
-| Tensor parallelism (TP) | two all-reduces per layer, 128 KB to 1 MB in decode | scale-up domain | small batches, tight per-token latency |
-| Expert parallelism (EP) with data-parallel attention | dispatch and combine per MoE layer, about 120 all-to-alls per forward step for DeepSeek-R1 | RDMA at bulk throughput, scale-up for interactive decode | batch of about 32 (TP attention) to 128+ (data-parallel attention) per 8-GPU node |
-| Pipeline parallelism (PP) | activations at stage boundaries | scale-out RDMA | the model doesn't fit one domain, throughput targets |
-| Prefill context parallelism (ring attention) | KV blocks around a ring | RDMA, even TCP at small scale | prompts of 128K to 1M tokens |
-| Decode context parallelism (Helix) | one all-to-all per layer | scale-up domain | MLA models, inputs above 64K, small batches |
-| Prefill/decode disaggregation (P/D) | KV cache once per turn | scale-out RDMA | prefill-heavy traffic, models above about 10B, bursty load |
-| Attention-FFN disaggregation (AFD) | activations both ways per layer | RDMA with three or more micro-batches, scale-up with two | different hardware for the FFN pool |
-| Cross-site | whole requests and weights | data-center interconnect | pooling capacity across sites |
+| Option | What crosses the network | Slowest tier that works | Wins when | Flags (vLLM / SGLang) |
+|---|---|---|---|---|
+| Independent replicas | nothing per token (weights when scaling up) | front-end | the model fits the smallest group that meets the per-token target | `--data-parallel-size` / `--dp` |
+| Tensor parallelism (TP) | two all-reduces per layer, 128 KB to 1 MB per call in decode (Llama 3.1 70B, hidden size 8,192, BF16, batch 8 to 64) | scale-up domain | small batches, tight per-token latency | `--tensor-parallel-size` / `--tp` |
+| Expert parallelism (EP) with data-parallel attention | dispatch and combine per MoE layer, about 120 all-to-alls per forward step for DeepSeek-R1 | RDMA at bulk throughput, scale-up for interactive decode | big MoE models where expert weights dominate memory traffic, and batches large enough to keep every expert busy | `--enable-expert-parallel` with `--data-parallel-size` / `--ep-size` with `--enable-dp-attention` |
+| Pipeline parallelism (PP) | activations at stage boundaries | scale-out RDMA | the model doesn't fit one domain, throughput targets | `--pipeline-parallel-size` / `--pp-size` |
+| Prefill/decode disaggregation (P/D) | KV cache once per turn | scale-out RDMA | prefill-heavy traffic, models above about 10B, bursty load | `--kv-transfer-config` / `--disaggregation-mode` |
+| Context parallelism and AFD | KV blocks around a ring (prefill, RDMA or even TCP at small scale), one all-to-all per layer (Helix decode, scale-up), activations both ways per layer (attention-FFN disaggregation) | varies | prompts of 128K to 1M tokens, MLA models with long inputs | stack-specific |
 
-That table is my synthesis of the serving stacks' documentation and recipes, not a published ranking. By urgency: tensor parallelism blocks every layer of every token, expert parallelism blocks every MoE layer unless a fast fabric hides it, AFD and Helix move data every layer but can be pipelined, pipeline parallelism crosses once per stage, P/D once per turn, and replicas never.
+That table is my synthesis of the serving stacks' documentation and recipes, not a published ranking. By urgency: tensor parallelism blocks every layer of every token, expert parallelism blocks every MoE layer unless a fast fabric hides it, pipeline parallelism crosses once per stage, P/D once per turn, and replicas never. Flags are the ones I know from each project's docs and may differ by version.
 
 <Diagram name="network-tiers" caption="The serving network hierarchy as of December 2026, and what belongs on each tier. Scale-up runs from NVLink 5 at 0.9 TB/s each way to NVLink 6 at 1.5 or 1.8 TB/s (NVIDIA publishes both). Scale-out is 400G to 1.6T NICs, front-end is NVIDIA's GB300 reference design, and fiber adds about 5 µs per km." />
 
 ## Three couplings tie them together
 
-The domain caps how wide tensor parallelism is worth going. Tensor parallelism splits the KV cache by KV head, so it can shard it only down to one head per GPU. Past that point, GQA models replicate KV heads, and extra shards still cut per-token latency but each holds a duplicate copy of the cache, so concurrency stops growing ([vLLM, Aug 2026](https://vllm.ai/blog/2026-08-07-decode-context-parallelism), [Helix, arXiv 2507.07120](https://arxiv.org/abs/2507.07120)). Google avoided TP8 for Qwen3.5-397B on Ironwood because its two KV heads would have capped concurrency near 200 instead of 512 ([Google](https://developers.googleblog.com/en/systems-engineering-playbook-optimizing-qwen-35-397b-moe-on-ironwood-tpu7x/)). MLA models are the extreme case. They effectively have one latent KV head, so the latent cache is replicated on every TP rank from TP2 up, which is why DeepSeek-style serving moved to data-parallel attention ([LMSYS, May 2025](https://lmsys.org/blog/2025-05-05-large-scale-ep/)). And nobody runs tensor parallelism across an RDMA hop if they can avoid it. vLLM's default is TP inside a node and PP across nodes ([vLLM docs](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html)).
+The domain caps how wide tensor parallelism is worth going. Tensor parallelism splits the KV cache by KV head, so it can shard it only down to one head per GPU. Past that point, GQA models replicate KV heads, and extra shards still cut per-token latency but each holds a duplicate copy of the cache, so concurrency stops growing ([vLLM, Aug 2026](https://vllm.ai/blog/2026-08-07-decode-context-parallelism), [Helix, arXiv 2507.07120](https://arxiv.org/abs/2507.07120)). Google avoided TP8 for Qwen3.5-397B on Ironwood because its two KV heads would have capped concurrency near 200 instead of 512 ([Google](https://developers.googleblog.com/en/systems-engineering-playbook-optimizing-qwen-35-397b-moe-on-ironwood-tpu7x/)). MLA models are the extreme case. They effectively have one latent KV head, so the latent cache is replicated on every TP rank from TP2 up, which is why DeepSeek-style serving moved to data-parallel attention ([LMSYS, May 2025](https://lmsys.org/blog/2025-05-05-large-scale-ep/)). And nobody runs tensor parallelism across an RDMA hop if they can avoid it. vLLM's docs recommend TP inside a node and PP across nodes ([vLLM docs](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html)).
 
 The domain caps cheap decode expert parallelism. Expert parallelism across N GPUs in domains of S sends about (N − S)/N of each GPU's expert traffic over scale-out, and the [last post](/blog/what-inference-asks-of-scale-up) has the math, the chart and the latency data. Wide expert parallelism over RDMA still works at bulk throughput. DeepSeek ran decode at 144-way across 8-GPU nodes over InfiniBand ([DeepSeek, Feb 2025](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md)). It just can't hit interactive speeds that way.
 
@@ -58,28 +55,31 @@ If you're buying, you pick the parallelism and buy the domain it needs. If you'r
 
 ## The SLO decides whether a bigger tier pays
 
-The cleanest public data on network tier against service level is SemiAnalysis's May 2026 comparison of GB200 NVL72 and B200 HGX on DeepSeek-R1 (FP4, 1K in and 1K out, disaggregated with Dynamo and TensorRT-LLM on both) ([InferenceX, May 2026](https://inferencex.semianalysis.com/blog/gb200-nvl72-vs-b200-disagg-deepseek-r1-fp4-dynamo-trt)). The last post shows the per-GPU throughput ratio at five speeds. A buyer needs cost per token, which also depends on how much more the rack costs per GPU-hour. At SemiAnalysis's assumed 13% premium (\$2.21 against \$1.95), the rack is cheaper per token wherever its throughput ratio exceeds 1.13. At a 30% premium the bar is 1.3x and at 50% it is 1.5x.
+The cleanest public data on network tier against service level is SemiAnalysis's May 2026 comparison of GB200 NVL72 and B200 HGX on DeepSeek-R1 (FP4, 1K in and 1K out, disaggregated with Dynamo and TensorRT-LLM on both) ([InferenceX, May 2026](https://inferencex.semianalysis.com/blog/gb200-nvl72-vs-b200-disagg-deepseek-r1-fp4-dynamo-trt)). The last post shows five of the thirteen per-GPU throughput ratios SemiAnalysis publishes. In full, as tokens/s per user then GB200-over-B200 ratio: 25 1.15, 45 1.15, 60 1.20, 75 1.35, 90 1.73, 100 2.23, 125 4.39, 150 3.30, 175 1.93, 200 1.30, 225 1.09, 250 0.97, 275 0.82. A buyer needs cost per token, which also depends on how much more the rack costs per GPU-hour. At SemiAnalysis's assumed 13% premium (\$2.21 against \$1.95), the rack is cheaper per token wherever its throughput ratio exceeds 1.13. At a 30% premium the bar is 1.3x and at 50% it is 1.5x.
 
-<Diagram name="rack-cost" caption="GB200 NVL72 cost per token divided by B200 HGX cost per token, from SemiAnalysis's iso-interactivity table (DeepSeek-R1 FP4, 1K/1K, published by SemiAnalysis in May 2026), at three price premiums per GPU-hour. 13% is SemiAnalysis's own assumption ($2.21 against $1.95). My arithmetic." />
+<Diagram name="rack-cost" caption="GB200 NVL72 cost per token divided by B200 HGX cost per token, from SemiAnalysis's iso-interactivity table (DeepSeek-R1 FP4, 1K/1K, published by SemiAnalysis in May 2026), at three price premiums per GPU-hour. 13% is SemiAnalysis's own assumption (2.21 against 1.95 dollars per GPU-hour). Derived from the thirteen published ratios." />
 
-Reading the chart, the rack costs about the same or less per token up to about 215 tokens/s per user at the 13% premium. At 30% it pays only between about 70 and 200, and at 50% between about 85 and 190. Those edges are interpolated between measured points and the published table is sparse below 100 and above 150, so read them as plus or minus 20 to 30 tokens/s, not as sharp thresholds. In the middle band GB200 decode ran 32-way expert parallelism inside the rack while B200 stayed at 8-way, which SemiAnalysis attributes to the all-to-all otherwise crossing RoCE. At bulk throughput both run moderate expert parallelism with big batches. Above about 200, decode batches are tiny and latency-bound, and a single 8-GPU node matches or beats the rack.
+The method is linear interpolation between adjacent published points, taking the edge where the throughput ratio crosses the premium. With all thirteen points the rack is cheaper per token up to about 220 tokens/s per user at the 13% premium (the ratio is already above 1.13 at the 25 point, the lowest published). At 30% it pays between about 70 and 200, and at 50% between about 80 and 190. Interpolating only five of the points (25, 100, 125, 150, 250) gives different edges, which is why the full set matters. The spacing is 15 to 25 tokens/s per user, so read each edge as plus or minus 10 to 20, not as a sharp threshold. In the middle band GB200 decode ran 32-way expert parallelism inside the rack while B200 stayed at 8-way, which SemiAnalysis attributes to the all-to-all otherwise crossing RoCE. At bulk throughput both run moderate expert parallelism with big batches. Above about 200, decode batches are tiny and latency-bound, and a single 8-GPU node matches or beats the rack.
 
-GB200 and B200 also differ in power limits, Grace CPUs and memory, so the 1.15x at bulk throughput may owe little to NVLink. And the band moves. SemiAnalysis's February run put the rack's advantage lower, at about 3x near 60 tokens/s per user ([SemiAnalysis, Feb 2026](https://newsletter.semianalysis.com/p/inferencex-v2-nvidia-blackwell-vs)), and their live comparison at 8K in and 1K out, in FP8, shows 3.6x at 120 tokens/s per user and 1.09x at 164 ([InferenceX compare, retrieved Dec 2026](https://inferencex.semianalysis.com/compare/deepseek-r1-b200-vs-gb200)).
+GB200 and B200 also differ in power limits, Grace CPUs and memory, so the 1.15x at bulk throughput may owe little to NVLink. And the band moves. SemiAnalysis's February run, on a different workload and older software, put the rack's peak advantage at a lower speed, about 3x near 60 tokens/s per user ([SemiAnalysis, Feb 2026](https://newsletter.semianalysis.com/p/inferencex-v2-nvidia-blackwell-vs)), and their live comparison at 8K in and 1K out, in FP8, shows 3.6x at 120 tokens/s per user and 1.09x at 164 ([InferenceX compare, retrieved Dec 2026](https://inferencex.semianalysis.com/compare/deepseek-r1-b200-vs-gb200)).
 
 ### Does it hold on a 2026 model?
 
 Only partly. DeepSeek-V4-Pro has 1.6T parameters with 49B active, routes each token to 6 of 384 experts instead of 8 of 256, and at million-token context needs about a tenth of DeepSeek-V3.2's KV cache ([DeepSeek-V4](https://huggingface.co/papers/2606.19348), [Raschka](https://sebastianraschka.com/llm-architecture-gallery/models/deepseek-v4-pro/)). It is the newest model InferenceX ran on both racks and 8-GPU nodes, on replayed agentic-coding sessions.
 
-What the headline numbers say: the GB300 rack is about 2x B300 per GPU, and the GB200 rack is about level with B200 ([B300 vs GB300](https://inferencex.semianalysis.com/compare/deepseek-v4-b300-vs-gb300), [B200 vs GB200](https://inferencex.semianalysis.com/compare/deepseek-v4-b200-vs-gb200)).
+The headline numbers say the GB300 rack is about 2x B300 per GPU, and the GB200 rack is about level with B200 ([B300 vs GB300](https://inferencex.semianalysis.com/compare/deepseek-v4-b300-vs-gb300), [B200 vs GB200](https://inferencex.semianalysis.com/compare/deepseek-v4-b200-vs-gb200)). Most of that is not the fabric. The cleanest control is GB200 decoding at 16- and 32-way expert parallelism against B200 at 8-way on the same image, which puts the rack 0 to 20% ahead between about 110 and 180 tokens/s per user. Older fixed 8K-in, 1K-out V4-Pro runs did show the rack well ahead, about 2 to 2.8x for GB200 over B200 at 80 to 113 tokens/s per user, so the workload matters as much as the model.
 
-Why that is mostly not the fabric:
+The GB300 2x traces to a recipe only that rack received, from InferenceX data at about 137 tokens/s per user ([InferenceX data](https://inferencex.semianalysis.com/api/v1/benchmarks?model=DeepSeek-V4-Pro), my comparison):
 
-- On the same SGLang image and the same prefill and decode layout, GB300 and GB200 delivered about the same throughput, roughly 26,300 and 26,100 tokens/s per GPU at about 137 tokens/s per user. B300 matched B200 at its own matched layout.
-- GB300 then received a recipe no other system got, in late October: pipeline-parallel prefill with a host cache tier, and 4-bit expert weights and activations ([PR #4401](https://github.com/SemiAnalysisAI/InferenceX/pull/4401)). That took the same rack to about 67,800 tokens/s per GPU at the same speed, 2.6x on identical hardware ([InferenceX data](https://inferencex.semianalysis.com/api/v1/benchmarks?model=DeepSeek-V4-Pro), my comparison).
-- The cleanest wide expert-parallel test, GB200 decoding at 16- and 32-way against B200 at 8-way on the same image, puts the rack 0 to 20% ahead between about 110 and 180 tokens/s per user.
-- Older fixed 8K-in, 1K-out V4-Pro runs did show the rack well ahead, about 2 to 2.8x for GB200 over B200 at 80 to 113 tokens/s per user, so the workload matters as much as the model.
+| Run | Recipe | Tokens/s per GPU |
+|---|---|---|
+| GB200 rack | SGLang image, shared prefill and decode layout | about 26,100 |
+| GB300 rack | same image and layout | about 26,300 |
+| GB300 rack | late-October recipe: pipeline-parallel prefill with a host cache tier, 4-bit expert weights and activations ([PR #4401](https://github.com/SemiAnalysisAI/InferenceX/pull/4401)) | about 67,800 |
 
-What it means: a published rack-versus-node gap measures how much tuning each side got at least as much as it measures the fabric, and R1's band edges are not a rule. This can't be rerun either, because SemiAnalysis has since retired V4-Pro's configs ([PR #4664](https://github.com/SemiAnalysisAI/InferenceX/pull/4664)).
+B300 matched B200 at its own matched layout. The last row is 2.6x the middle one on identical hardware.
+
+What it means: a published rack-versus-node gap measures how much tuning each side got at least as much as it measures the fabric. How much of the rule survives? What carries over is that the rack's gap depends strongly on speed and workload, in both models. The edges and the size of the peak do not carry over, and they rest on one vendor-tuned matrix, so I wouldn't plan a purchase on any of them. This can't be rerun either, because SemiAnalysis has since retired V4-Pro's configs ([PR #4664](https://github.com/SemiAnalysisAI/InferenceX/pull/4664)).
 
 So "buy the biggest domain" is wrong above about 200 tokens/s per user and whenever the premium climbs, and "8-GPU boxes are enough" is wrong in the middle band for big MoE models. The case for 8-GPU nodes beyond that is power, availability and a smaller blast radius. The honest output of any planner is a cost-per-token curve for each fabric, not a single answer.
 
@@ -93,17 +93,17 @@ Detail behind the main branches:
 - Big dense models: TP in the node, PP across nodes. On Llama 3.1 405B within one 8-GPU H200 node, NVIDIA measured TP at 56 tokens/s against 10 for PP at concurrency 1, and PP at 764 against 506 for TP at maximum throughput (vendor claim, [NVIDIA](https://developer.nvidia.com/blog/boosting-llama-3-1-405b-throughput-by-another-1-5x-on-nvidia-h200-tensor-core-gpus-and-nvlink-switch)).
 - Large MoE: pick the band first. At maximum throughput the official TensorRT-LLM recipe is data-parallel attention with 8-way expert parallelism on one node. For minimum latency it's TP8 with small expert parallelism and multi-token prediction, reaching 274.7 tokens/s per user on B200 (vendor claim, [TensorRT-LLM](https://nvidia.github.io/TensorRT-LLM/1.4.0rc4/blogs/Best_perf_practice_on_DeepSeek-R1_in_TensorRT-LLM.html)). Wide expert parallelism inside a rack is for the middle band.
 
-None of these rules prices tail latency. InferenceX measures one model at steady state, and KV bursts that share NICs with cross-domain expert traffic can inflate p99 in ways no public benchmark shows.
+None of these rules prices tail latency. InferenceX reports median interactivity for one model at steady state, with no p99 time to first token or inter-token latency. KV bursts that share NICs with cross-domain expert traffic could inflate p99 in ways no public benchmark shows, and that is the first question an operator will ask.
 
 ## What I saw without NVLink
 
-Almost all the public evidence above compares NVIDIA rack-scale systems with NVIDIA 8-GPU nodes. On [my own PCIe series](/blog/tp-without-nvlink) the couplings held with a smaller domain. Two independent TP8 replicas on Ethernet-joined boxes beat one TP16 group at every concurrency we tried, and over a PCIe switch fabric TP16 beat a single box from medium load ([part 3](/blog/pcie-vs-ethernet-scale-up)).
+Almost all the public evidence above compares NVIDIA rack-scale systems with NVIDIA 8-GPU nodes. In [my PCIe series](/blog/tp-without-nvlink), two independent TP8 replicas on Ethernet-joined boxes beat one TP16 group at every concurrency we tried. Over a PCIe switch fabric TP16 pulled ahead of a single box from medium load, but part 3 calls that comparison suggestive because the scheduler differed ([part 3](/blog/pcie-vs-ethernet-scale-up)). I don't lean on it here.
 
 ## The network bill is small next to throughput
 
-SemiAnalysis estimates network capex at about 15% of a GB300 NVL72 cluster's cost with three switch layers and 18% with four, and about 9% of its power, with optics making up 60% of the networking cost ([SemiAnalysis, CPO report](https://newsletter.semianalysis.com/p/co-packaged-optics-cpo-book-scaling)). Co-packaged optics cut networking cost by 31 to 46% in the same analysis but total cluster cost by only 3 to 7%.
+This can look like it conflicts with a 13 to 50% rack premium. It doesn't, because the numbers cover different networks. SemiAnalysis estimates InfiniBand scale-out capex at about 15% of a GB300 NVL72 cluster's cost with three switch layers and 18% with four, and about 9% of its power, with optics making up 60% of the networking cost ([SemiAnalysis, CPO report](https://newsletter.semianalysis.com/p/co-packaged-optics-cpo-book-scaling)). Their text doesn't say whether NVLink trays are counted, and the discussion is about the back-end fabric, so I read it as excluding them. The scale-up network's cost is inside the rack premium that the cost curve above already prices. Co-packaged optics cut networking cost by 31 to 46% in the same analysis but total cluster cost by only 3 to 7%.
 
-Cost per million tokens is dollars per GPU-hour divided by (tokens/s per GPU × 0.0036) ([InferenceX TCO](https://inferencex.semianalysis.com/glossary/total-cost-of-ownership)). Network capex sits in the numerator, where it moves the answer by single digits. Throughput sits in the denominator. The R1 chart above swings by about 4x per GPU between speeds, but that gap includes recipe, CPU and power differences, and the V4-Pro runs show recipes alone can move it 2.6x. So the useful question is whether the fabric can carry the critical collective at your target speed, not dollars per Gbps.
+Cost per million tokens is dollars per GPU-hour divided by (tokens/s per GPU × 0.0036) ([InferenceX TCO](https://inferencex.semianalysis.com/glossary/total-cost-of-ownership)). Scale-out network capex sits in the numerator, where it moves the answer by single digits. Throughput sits in the denominator. The R1 chart above swings by about 4x per GPU between speeds, but that gap includes recipe, CPU and power differences, and the V4-Pro runs show recipes alone can move it 2.6x. So the useful question is whether the fabric can carry the critical collective at your target speed, not dollars per Gbps.
 
 On GB300, NVLink's 900 GB/s per direction against an 800G NIC is about 9:1 (my arithmetic on [NVIDIA's reference architecture](https://docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/network-logical-architecture.html)), and no vendor publishes an inference-specific back-end with different oversubscription.
 
@@ -123,7 +123,7 @@ Three public measurements would unlock a real planner: all-to-all and all-reduce
 
 ## What I'd bet on
 
-1. If anyone publishes it by the end of 2027, a full NVL72 will beat the same rack split into 8-GPU NVLink domains by at least 2x per GPU at 100 to 150 tokens/s per user, and by at most 1.3x at 50 or less.
+1. By the end of 2027 someone publishes a run that varies only domain size on identical GPUs, such as a full NVL72 against the same rack split into 8-GPU NVLink domains. It shows at least 2x per GPU at 100 to 150 tokens/s per user and at most 1.3x at 50 or less. Both halves have to hold, and if nobody publishes it, I lose.
 2. Through 2027, the fastest DeepSeek-class operating point on NVIDIA GPUs in InferenceX uses 8 or fewer decode GPUs.
 3. On InferenceX's 8K/1K DeepSeek-R1 comparison, the 8-GPU node's middle-band deficit against the rack falls from about 3.6x to under 2x by the end of 2027, on the same hardware generation.
 

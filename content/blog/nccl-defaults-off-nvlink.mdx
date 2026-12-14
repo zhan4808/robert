@@ -1,28 +1,29 @@
 ---
 title: "NCCL's Defaults Are Tuned for NVLink. Across Ethernet, They Pick Wrong."
 shortTitle: "NCCL's defaults across Ethernet"
-subtitle: "a three-line rules file fixed the protocol choice across Ethernet"
+subtitle: "a size-based rule beat the default across Ethernet, but the LL128 part I measured is not the part I'd ship"
 date: October 2026
 year: 2026
 order: -3
 kind: technical
 series: LLM inference without NVLink
 part: 2
-updated: "2026-12-14"
+updated: "2026-12-13"
 ---
 
 <Note title="summary">
 - NCCL picks an algorithm and protocol for every call from built-in link estimates, not from measurements of your fabric.
 - Inside one PCIe box the defaults land close to optimal. Across Ethernet, NCCL stays on Ring/LL well into the megabyte range, the slowest reasonable choice for decode-sized messages.
-- On my boxes the fastest rule by message size was Tree/LL for small messages, Ring/LL128 in the middle and Ring/Simple for large. It matched the best forced setting at every load.
-- NCCL disables LL128 on PCIe-only GPUs because it needs ordered 128-byte stores, and NVIDIA's docs warn that forcing it where unsupported can corrupt data. I measured it, but I don't recommend shipping it. Use the same rule with LL128 left out.
+- NCCL disables LL128 on PCIe-only GPUs because it needs ordered 128-byte stores, and NVIDIA's docs warn that forcing it where unsupported can corrupt data. I forced it for my measurements and don't recommend shipping it.
+- With LL128 forced, the best rule by message size on my boxes was Tree/LL for small messages, Ring/LL128 in the middle and Ring/Simple for large. In vLLM it matched the best forced setting at every load from 1 to 512 requests.
+- The LL128-free rule I recommend (Tree/LL, then Ring/Simple) was not run end to end, so I can't say how much of that gain it keeps.
 </Note>
 
 This post is for people running tensor-parallel inference across PCIe GPU boxes joined by Ethernet or RoCE, who want to know what NCCL is doing with their all-reduces and how to change it safely.
 
 In [part 1](/blog/tp-without-nvlink) I found that on GPUs without NVLink, most all-reduce time is a fixed cost paid on every call, and that crossing Ethernet adds more of it. This post is about the setting that moved that cost more than anything else I tried: which algorithm and protocol NCCL runs at each message size.
 
-Across two PCIe boxes on Ethernet, NCCL's defaults kept the slowest reasonable protocol in exactly the size range decode lives in. A short rules file fixed most of it.
+Across two PCIe boxes on Ethernet, NCCL's defaults kept the slowest reasonable protocol in exactly the size range decode lives in. A short rules file beat it in my vLLM sweep, with one caveat about LL128 that takes up the second half of this post.
 
 ## Two choices on every call
 
@@ -56,7 +57,7 @@ On 8 GPUs in one PCIe box, NCCL moves from Ring/LL to Ring/Simple close to where
 
 ## Across Ethernet, it stays on LL far too long
 
-Across two boxes NCCL keeps Ring/LL well into the megabyte range, because its cost model assumes LL moves data over the network faster than it actually did. So in the band where high-concurrency decode messages live, the default ends up being the slowest reasonable choice by a wide margin.
+Across two boxes NCCL keeps Ring/LL well into the megabyte range. I didn't compare the predicted per-algorithm times in the `TUNING` log against my measurements, so I can't say which cost-model constant is off. All I know is that the switch lands too late. So in the band where high-concurrency decode messages live, the default ends up being the slowest reasonable choice by a wide margin.
 
 <Diagram name="chart-forced" caption="16 GPUs across two boxes over Ethernet, nccl-tests with each algorithm and protocol forced, log-log. Lower is better. NCCL's default is dashed." />
 
@@ -72,25 +73,25 @@ That follows from the sizes. Decode message size tracks concurrency, so most of 
 
 <Diagram name="size-rule" caption="NCCL's default across Ethernet against the size rule. The difference sits right where decode messages live. The boundaries depend on your fabric." />
 
-The rule I measured was Tree/LL for small messages, Ring/LL128 in the middle and Ring/Simple for large. With it in place, every load matched the best forced setting, including the loads where Tree/LL128 had won, so the rule doesn't need a band for it. At one request nothing changes. At high concurrency the decode step got much shorter and throughput rose by a similar factor. I'm leaving the ratio out with the other absolute numbers. Per-call time inside vLLM also matched nccl-tests for the same forced setting, for Simple and LL128 at every size. LL at megabyte sizes ran slower inside the server than in the benchmark, which is one more reason to keep it out of that band.
+The rule I measured was Tree/LL for small messages, Ring/LL128 in the middle and Ring/Simple for large. With it in place, every load matched the best forced setting, including the loads where Tree/LL128 had won, so the rule has no Tree/LL128 band. At one request nothing changes. At high concurrency the decode step got much shorter and throughput rose by a similar factor. I'm leaving the ratio out with the other absolute numbers. Per-call time inside vLLM also matched nccl-tests for the same forced setting, for Simple and LL128 at every size. LL at megabyte sizes ran slower inside the server than in the benchmark, which is one more reason to keep it out of that band.
 
 Every number above used LL128 in the middle band. This post has no end-to-end run of the LL128-free version, so I can't say how much of that gain survives without it. The next section is why I'd ship it anyway.
 
 ## Don't force LL128 on PCIe-only boxes
 
-NCCL's own policy is the reason. Three primary sources say the same thing:
+NCCL's own policy is the reason. The [NCCL_PROTO docs](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html) discourage setting the variable except to disable a protocol you suspect is buggy, and say that enabling LL128 on unsupported platforms can lead to data corruption. In the [tuning source](https://github.com/NVIDIA/nccl/blob/v2.32.7-1/src/tuning/cost_model.cc) (I read tag v2.32.7-1), `isLL128Enabled` returns true only when intra-node GPU paths are NVLink (PATH_NVB or better), the GPU-to-NIC path is no worse than a PCIe bridge hop and the GPUs are Volta or newer. On a PCIe-only box the intra-node check fails, so NCCL never offers LL128, whether the traffic then goes over PCIe peer-to-peer or out through an RDMA NIC. The same file skips that check when the user lists LL128 in `NCCL_PROTO`, so forcing it overrides the gate.
 
-- The [NCCL_PROTO docs](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html) discourage setting the variable except to disable a protocol you suspect is buggy, and say that enabling LL128 on platforms that don't support it can lead to data corruption.
-- In the [tuning source](https://github.com/NVIDIA/nccl/blob/master/src/tuning/cost_model.cc) (checked at v2.32.7), `isLL128Enabled` returns true only when intra-node GPU paths are NVLink (PATH_NVB or better), the GPU-to-NIC path is no worse than a PCIe bridge hop, and the GPUs are Volta or newer. On a PCIe-only box the intra-node check fails, so NCCL never offers LL128, whether the traffic then goes over PCIe peer-to-peer or out through an RDMA NIC.
-- Explicitly listing LL128 in `NCCL_PROTO` skips that check. The comment in the source says LL128 is disabled when the platform doesn't support it and the user didn't request it. So forcing it overrides that gate.
+The reason is the protocol design. LL128 puts the flag in the same 128-byte line as the data, so the receiver can only trust the data if the store arrives as one ordered unit. [Demystifying NCCL](https://arxiv.org/html/2507.04786v2) states it plainly: LL128 depends on atomic 128-byte writes, and NCCL disables it where those aren't guaranteed to avoid data corruption. NVLink gives that guarantee. NVIDIA doesn't promise it for PCIe peer-to-peer or the NIC path. NCCL's own network proxy shows the same caution. When LL128 data sits in host memory, the receive path polls every flag in the buffer, because the GPU side only issued a threadfence ([net.cc](https://github.com/NVIDIA/nccl/blob/master/src/transport/net.cc)).
 
-The reason is the protocol design. LL128 puts the flag in the same 128-byte line as the data, so the receiver can only trust the data if the store arrives as one ordered unit. [Demystifying NCCL](https://arxiv.org/html/2507.04786v2) states it plainly: LL128 depends on atomic 128-byte writes, and NCCL disables it where those aren't guaranteed to avoid data corruption. NVLink gives that guarantee. PCIe peer-to-peer and the NIC path don't promise it. NCCL's own network proxy shows the same caution. When LL128 data sits in host memory, the receive path polls every flag in the buffer, because the GPU side only issued a threadfence ([net.cc](https://github.com/NVIDIA/nccl/blob/master/src/transport/net.cc)).
+PCIe by itself is less hostile than that sounds. As I understand it, [posted writes from one requester stay in order unless relaxed ordering is set](https://www.oreilly.com/library/view/pci-express-system/0321156307/0321156307_ch08lev1sec7.html). So the plausible failure points are narrower: a 128-byte store reaching the link as more than one packet (write combining, maximum payload size), relaxed ordering on the peer-to-peer or NIC path (NCCL [enables it automatically for IB verbs](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html) when available, and RoCE uses verbs), and the order a NIC's DMA lands in host memory. I haven't worked out which of these apply to my boxes. If any does, a reordered line gives you a stale or partial value next to a flag that says it's ready. That would be rare and depend on topology, load and PCIe settings, so a soak test that sees no wrong values only shows no failures on that machine, at that load, in that window.
 
-The failure mode is what makes this dangerous. My reading is that if the hardware ever reorders a line, you get a stale or partial value that looks like valid data, and a flag that says it's ready. It would be rare and would depend on topology, load and PCIe settings. A soak test that sees no wrong values only shows no failures on that machine, at that load, in that window.
+My own check found none. I ran a long soak across sizes with LL128 forced and results checked, and compared generated text under load. Both were clean on my fabric. That is not evidence that the path is ordered, only that I didn't catch it failing.
 
-My own check found none. I ran a long soak across sizes with LL128 forced and results checked, and compared generated text under load. Both were clean on my fabric. That is not evidence that the path is ordered, only that I didn't catch it failing. One trap in that check is that nccl-tests' `-c N` compares N all-reduces per size *after* the timed loop, not every timed iteration. My first "one-hour soak" compared far fewer results than I thought it had. If you run your own, set `-c` high and count what was actually compared.
+So here is what I'd do on a PCIe fabric. Leave LL128 off and keep the Tree/LL and Ring/Simple parts of the rule, which sit inside NCCL's default-allowed protocols. Without LL128 the middle band has to go to one of those two, or to Ring/LL if your sweep shows it winning there. I haven't run any of the three in vLLM, so let your own sweep decide. If you still want LL128, run it as an experiment on an isolated machine and ask NVIDIA whether your exact platform guarantees ordered 128-byte stores. If you soak it:
 
-So here is what I'd do on a PCIe fabric. Leave LL128 off. Keep the Tree/LL and Ring/Simple parts of the rule, which sit inside NCCL's default-allowed protocols. Put the boundary between them where your own sweep shows Ring/Simple overtaking, and test an optional Ring/LL band only if your sweep shows it beating Simple somewhere. If you still want LL128, treat it as an experiment on an isolated machine with checked results, and ask NVIDIA whether your exact platform guarantees it.
+- Set nccl-tests `-c` high. It compares N all-reduces per size after the timed loop, not every timed iteration. My first "one-hour soak" checked far fewer results than I thought.
+- Count what was actually compared.
+- Log the NCCL version, `NCCL_NET_GDR_LEVEL` and channel counts (`NCCL_DEBUG=INFO` prints them), since the GDR setting changes where LL data lands.
 
 ## Doing this on your own fabric
 
@@ -98,11 +99,11 @@ NCCL can load a tuner plugin that overrides the algorithm, protocol and channel 
 
 ```csv
 collective,min_bytes,max_bytes,algorithm,protocol,channels,nNodes,nRanks
-allreduce,<a>,<b>,tree,ll,<ch>,2,16
+allreduce,0,<b>,tree,ll,<ch>,2,16
 allreduce,<b>,4294967295,ring,simple,<ch>,2,16
 ```
 
-The boundaries `<a>` and `<b>` are specific to your hardware. You can find them with a sweep like this one on any multi-node box. Leave LL128 out of the loop on PCIe unless you're doing the isolated experiment above:
+The boundary `<b>` is specific to your hardware. Use `-1` for `<ch>` to keep NCCL's own channel count. Find `<b>` with a sweep like this one on any multi-node box. Leave LL128 out of the loop on PCIe unless you're doing the isolated experiment above:
 
 ```bash
 # Open MPI's mpirun doesn't pass your shell environment to remote ranks,
@@ -119,7 +120,7 @@ done
 
 Run each setting more than once if any of your ranks cross a network. Then, when you wire up the plugin, two things will bite you.
 
-First, the example plugin has a bug. For any collective that matches no rule, it sets the channel count to 1, which silently puts small all-reduces on a single channel. Patch it to leave unmatched collectives alone.
+First, the example plugin has a bug. In tag v2.32.7-1, [`pluginGetCollInfo` starts with `*nChannels = 1`](https://github.com/NVIDIA/nccl/blob/v2.32.7-1/plugins/tuner/example/plugin.c), so a collective that matches no rule gets one channel, which silently puts small all-reduces on a single channel. Patch it to leave unmatched collectives alone. I haven't filed this upstream.
 
 Second, a plain `NCCL_ALGO=Tree` breaks vLLM startup, because all-gather has no Tree implementation. If you're experimenting without a plugin, use the scoped form, `NCCL_ALGO=allreduce:tree`. With the plugin, the environment is just:
 

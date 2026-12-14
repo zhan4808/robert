@@ -8,7 +8,7 @@ order: -4
 kind: technical
 series: LLM inference without NVLink
 part: 1
-updated: "2026-12-14"
+updated: "2026-12-13"
 ---
 
 <Note title="summary">
@@ -18,7 +18,7 @@ updated: "2026-12-14"
 - If the model fits in one box, keep tensor parallelism inside it and scale with replicas. Profile in CUDA-graph mode and check which protocol NCCL picked.
 </Note>
 
-The cheapest way to serve a big model right now is starting to look like a box of workstation GPUs. A card in the RTX Pro 6000 class has plenty of memory and compute for what it costs. What it doesn't have is NVLink, so the GPUs talk to each other over PCIe, and once a model needs more than one box, over Ethernet.
+Workstation-class GPUs such as the RTX Pro 6000 have a lot of memory and compute for their price. What they don't have is NVLink, so the GPUs talk to each other over PCIe, and once a model needs more than one box, over Ethernet.
 
 I spent the fall interning at Astera Labs, measuring what that costs. The setup was two 8-GPU PCIe boxes joined by 400G RoCE (RDMA over Converged Ethernet) through a single switch. We served mixture-of-experts (MoE) models with vLLM on 4, 8 and 16 GPUs, including GLM-5.3-Flash and Qwen3.5-122B, and profiled every decode step. This is employer hardware, so the charts show shapes and crossover points but no absolute numbers. Every claim below is relative to a stated baseline, usually the same call at a smaller group size or a smaller message.
 
@@ -62,15 +62,15 @@ $$
 \text{message bytes} = \text{tokens in step} \times \text{hidden dim} \times \text{bytes per activation}
 $$
 
-In decode, each running request adds one token per step. With a hidden size of 4096 in bf16, that's 8 KiB per request in flight: a single request sends 8 KiB all-reduces, and 512 concurrent requests send 4 MiB (derived from the formula). An 8,192-token prefill chunk sends 64 MiB, so one serving session sweeps the whole range.
+In decode, each running request adds one token per step. GLM-5.3-Flash has a [hidden size of 4096](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/main/config.json), so in bf16 that's 8 KiB per request in flight: a single request sends 8 KiB all-reduces, and 512 concurrent requests send 4 MiB. An 8,192-token prefill chunk sends 64 MiB, so one serving session sweeps the whole range. Qwen3.5-122B has a [hidden size of 3072](https://huggingface.co/gsting/Qwen3.5-122B-A10B), which gives 6 KiB, 3 MiB and 48 MiB (all derived from the formula).
 
-<Diagram name="message-sizes" caption="All-reduce sizes for hidden size 4096 in bf16. Decode lives between kilobytes and a few megabytes, and one prefill chunk is far past that." />
+<Diagram name="message-sizes" caption="All-reduce sizes for GLM-5.3-Flash (hidden size 4096) in bf16. Decode lives between kilobytes and a few megabytes, and one prefill chunk is far past that." />
 
 NCCL also splits each all-reduce across several channels, each running its own ring on a slice of the message, so every ring step moves a fraction of an already small chunk. At a few kilobytes the transfer term all but disappears. The rest of this post checks that against real decode steps.
 
 ## Splitting real all-reduces into three parts
 
-For every all-reduce in a captured decode step, I split the measured time into three pieces. Startup is what the same call costs at 256 bytes, using whichever algorithm and protocol NCCL actually picked. That's the α term. Transfer is what an isolated benchmark adds on top of that at the real message size. Residual wait is whatever in-run time the benchmark can't explain. If GPUs were stalling on late peers, it would show up there.
+For every all-reduce in a captured decode step, I split the measured time into three pieces. Startup is what the same call costs at 256 bytes, using whichever algorithm and protocol NCCL actually picked. That's the α term. The 256 B call at TP4 is the smallest unit in this post, and every comparison below is a multiple of some such call. Transfer is what an isolated benchmark adds on top of that at the real message size. Residual wait is whatever in-run time the benchmark can't explain. If GPUs were stalling on late peers, it would show up there.
 
 <Diagram name="chart-breakdown" caption="How all-reduce time splits at each load level, GLM-5.3-Flash with CUDA graphs. Left is one 8-GPU box, right is 16 GPUs across two boxes over RoCE." />
 
@@ -96,7 +96,7 @@ Start at the right edge of this chart. At large messages the one-box and two-box
 
 The parity at large messages may be a coincidence of this rig. A 400G NIC moves about 50 GB/s, and a Gen5 x16 link carries [roughly 63 GB/s per direction](https://en.wikipedia.org/wiki/PCI_Express) before overhead, so the two are close. 200G NICs, or GPUs with a faster PCIe generation, would move the network's ceiling relative to the GPU's, and I haven't tested either.
 
-So where does the extra cost come from? Mostly not the wire. The fabric ran near line rate, and NIC hardware timestamps put the switch and cables at a small slice of each crossing. Most of it is on the hosts: NCCL's proxy thread, the NIC's side of PCIe, and turning GPU writes into RDMA operations.
+So where does the extra cost come from? Mostly not the wire. The fabric ran near line rate, and NIC hardware timestamps put the switch and cables at a small slice of each crossing. I don't have a clean fraction I can publish for that slice, so read "small" as a qualitative result. Most of it is on the hosts: NCCL's proxy thread, the NIC's side of PCIe, and turning GPU writes into RDMA operations.
 
 <Diagram name="eth-crossing" caption="One crossing between boxes. The wire and the switch are a small slice. Most of the fixed cost is the host-side path and the proxy thread that drives it." />
 
@@ -114,7 +114,7 @@ Relative to TP4, communication's share of the step climbs with every doubling an
 
 ## What I'd do on a box without NVLink
 
-Keep tensor parallelism inside one PCIe box and scale out with independent replicas. When the model fits in one box at TP8, two separate TP8 servers on our 16 GPUs beat one TP16 server over Ethernet at every concurrency we tried, because nothing crosses the network on every step. That compares two TP layouts and says nothing about DP-attention plus EP. For long-context MLA models bound by KV-cache capacity, [part 3](/blog/pcie-vs-ethernet-scale-up) covers splitting the model into two pipeline stages with TP8 in each box.
+Keep tensor parallelism inside one PCIe box and scale out with independent replicas. When the model fits in one box at TP8, two separate TP8 servers on our 16 GPUs beat one TP16 server over Ethernet in aggregate throughput at every concurrency we tried, because nothing crosses the network on every step. I did not compare per-user latency, which is the case TP16 is for. This compares two TP layouts and says nothing about DP-attention plus EP. For long-context MLA models bound by KV-cache capacity, [part 3](/blog/pcie-vs-ethernet-scale-up) covers splitting the model into two pipeline stages with TP8 in each box.
 
 Profile in CUDA-graph mode, since eager mode inflates communication and shows spin-wait that isn't there. When you benchmark with nccl-tests, force the same algorithm and protocol your server uses (`NCCL_ALGO`, `NCCL_PROTO`). Compared like that, per-call time inside vLLM matched the isolated benchmark closely. Extra NIC rails won't speed up decode all-reduce, because it's latency-bound and rails add bandwidth.
 
@@ -122,9 +122,9 @@ And check which protocol NCCL actually picked, with `NCCL_DEBUG=INFO NCCL_DEBUG_
 
 ## How I measured it
 
-Decode steps came from Nsight Systems captures of vLLM in CUDA-graph mode, with kernels classified through CUPTI correlation IDs. Startup and transfer came from an isolated harness on vLLM's own PyNccl communicator: 50 bf16 all-reduces captured in one CUDA graph, median of 60 replays, slowest rank. The `torch.distributed` path adds a per-call cost that grows with graph length, so match whichever path your server uses. Message sizes and counts came from eager runs with the NCCL profiler plugin (graph replays don't emit profiler events) and were checked against the formula above, with nccl-tests sweeps as a cross-check.
+Decode steps came from Nsight Systems captures of vLLM in CUDA-graph mode, with kernels classified through CUPTI correlation IDs. Startup and transfer came from an isolated harness on vLLM's own PyNccl communicator: 50 bf16 all-reduces captured in one CUDA graph, median of 60 replays, slowest rank. Back-to-back all-reduces in one graph overlap launch and signalling costs, so this measures pipelined per-call time and not an isolated call between compute kernels. That likely understates startup and pushes residual wait toward zero, so treat the "thin sliver" result as a lower bound. The `torch.distributed` path adds a per-call cost that grows with graph length, so match whichever path your server uses. Message sizes and counts came from eager runs with the NCCL profiler plugin (graph replays don't emit profiler events) and were checked against the formula above, with nccl-tests sweeps as a cross-check.
 
-This post does not state NCCL or driver versions or the P2P and ACS configuration, so results may shift on other stacks.
+I did not record the NCCL, driver, vLLM and torch versions in this post, nor the ACS and IOMMU settings, whether intra-box P2P goes through the PCIe switch or the root complex, or whether GPUDirect RDMA was on. The proxy-thread and protocol-switch findings depend on those, so treat them as results for this one stack. The NCCL source I quote in [part 2](/blog/nccl-defaults-off-nvlink) was read at v2.32.7, which says nothing about what the rig ran.
 
 *Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. These measurements were made during my internship and are shared with permission, with absolute numbers left out. The views are mine, not Astera's.*
 

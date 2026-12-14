@@ -95,7 +95,7 @@ I tried to turn this into an automatic per-layer choice, seeding the cost model 
 
 ## The same question on a MoE layer
 
-I asked the same question of a mixture-of-experts layer: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) with weight-only 8-bit weights and 16-bit activations (W8A16) in a fused-MoE kernel. The first rounds used the INT8 weight-only path in FlagGems. The final comparison below used an FP8-weight kernel, vLLM's Marlin FP8, as described in [the baseline post](/blog/check-the-baseline-first). It took five wrong answers to get a right one, and none of them came from quantization itself.
+I asked the same question of a mixture-of-experts layer: Mixtral's experts (8 experts, hidden size 4096, intermediate size 14336, top-2 routing) with weight-only 8-bit weights and 16-bit activations (W8A16) in a fused-MoE kernel. The first rounds used the INT8 weight-only path in FlagGems. The final comparison below used an FP8-weight kernel, vLLM's Marlin FP8 path, timed the same way. It took five wrong answers to get a right one, and none of them came from quantization itself.
 
 - A proposed mixed-precision kernel reported more than 1,500 TFLOPS on an H100 whose dense FP16 peak is 989. It computed only the first 128 of the first GEMM's 28,672 output columns and stopped, with no SiLU, no up projection and no second GEMM.
 - FlagGems' shipped W8A16 path took a flat 8.5 ms or so at every token count. A stale comment said Triton couldn't do a mixed-dtype dot, so every call converted all experts' INT8 weights to FP16 in PyTorch, about 10 GB of traffic. Converting each tile inside the loop, as the non-fused kernel already did, took 16 tokens from about 8.6 ms to 558 µs, against 971 µs for bf16.

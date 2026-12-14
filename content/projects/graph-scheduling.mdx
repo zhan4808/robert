@@ -59,8 +59,7 @@ thumb: /thumbs/graph-scheduling.svg
 
   ### Granularity \[w, h, k]
 
-  `w` and `h` set the output tile, and `k` sets how much of a MatMul's reduction dimension is processed per step. Bigger tiles mean fewer tiles and fewer repeated loads, but a bigger working set. A small `k` keeps the accumulator resident and streams thin slices of the inputs, which lets chained MatMuls fuse when a full-`K` working set would not fit. It changes the working set, not the total bytes moved per tile.
-
+  `w` and `h` set the output tile, and `k` sets how much of a MatMul's reduction dimension is processed per step. Bigger tiles mean fewer tiles and fewer repeated loads, but a bigger working set. A small `k` keeps the accumulator resident and streams thin slices of the inputs, which lets chained MatMuls fuse when a full-`K` working set would not fit.
   <Figure
     src="/graph-scheduling/6_split_k.webp"
     alt="Split-K accumulation for chained MatMuls"
@@ -71,7 +70,7 @@ thumb: /thumbs/graph-scheduling.svg
 
   For a MatMul tiled into a grid, each tile needs a strip of A (fixed by its row) and a strip of B (fixed by its column). Walking along a row reuses the A strip from one tile to the next. Raster order then jumps back to the start of the next row and reloads both strips. Zig-zag reverses direction on each row, so the first tile of the new row is in the same column as the last tile of the old one and the B strip carries over.
 
-  That saves one strip load per row turn, so the gain depends on grid shape. Take one subgraph of benchmark 9, a grid two tiles wide and four rows tall. If the two strips are the same size, loading both for every tile costs 16 strip loads, raster order with row reuse costs 12, and zig-zag costs 9 (derived by counting, not measured). So most of the saving there comes from row reuse and three of the seven avoided loads come from zig-zag. The 40% latency cut we measured on that subgraph was against the no-reuse baseline, so I do not have a clean zig-zag-versus-raster number. On a wide grid the turns are a small fraction of the tiles. Zig-zag did nothing on benchmarks 13 and 17, whose subgraphs were either a single tile or compute-bound.
+  That saves one strip load per row turn, so the gain depends on grid shape. Take one subgraph of benchmark 9, a grid two tiles wide and four rows tall. If the two strips are the same size, loading both for every tile costs 16 strip loads, raster order with row reuse costs 12, and zig-zag costs 9 (derived by counting, not measured). Most of the saving there comes from row reuse, and three of the seven avoided loads come from zig-zag. The 40% latency cut we measured on that subgraph is the combined effect of reuse and zig-zag against the no-reuse baseline. Zig-zag did nothing on benchmarks 13 and 17, whose subgraphs were either a single tile or compute-bound.
 
   <Figure
     src="/graph-scheduling/3_traversal_order.webp"
@@ -89,13 +88,13 @@ thumb: /thumbs/graph-scheduling.svg
     caption="The three options on a skip-connection pattern. Spilling needs three subgraphs. Recomputing duplicates the producer to avoid the HBM round trip. Retaining keeps the tensor resident and is fastest when it fits."
   />
 
-  Retention rarely fit. Most intermediates on the benchmarks are close to, or larger than, fast-memory capacity, so there is no room to hold one next to the next subgraph's working set. We also worked through recomputation for the skip connections in benchmark 9: recomputing the skip tensor costs compute on every tile, while spilling it costs one write and one read in total, so spilling won and recomputation stayed out of the solver.
+  Retention rarely fit. Most intermediates on the benchmarks are close to, or larger than, fast-memory capacity, so there is no room to hold one next to the next subgraph's working set. For the skip connections in benchmark 9, recomputing the skip tensor costs compute on every tile, while spilling it costs one write and one read in total, so spilling won and recomputation stayed out of the solver.
 </Section>
 
 <Section id="solver" title="The Solver">
   The solver is C++. It starts with every op in its own subgraph. Fusion is a greedy hill-climb: score every pair of connected subgraphs by how much a merge lowers latency, apply the best merge, and repeat until no merge helps. Before any merge it runs a BFS to check that merging would not create a cycle in the subgraph DAG, since an indirect path between the two would make the schedule impossible to order.
 
-  A second pass then applies merges that leave latency unchanged but make more tensors ephemeral. Under this model that changes no scores on compute-bound graphs, but it removes HBM traffic that a more detailed cost model might still charge for. On benchmark 17 it folded each five-MatMul attention chain into one subgraph and took the graph from 73 subgraphs to 17.
+  A second pass then applies merges that leave latency unchanged but make more tensors ephemeral. Under this model that changes no scores on compute-bound graphs, but it removes HBM traffic. On benchmark 17 it folded each five-MatMul attention chain into one subgraph and took the graph from 73 subgraphs to 17.
 
   For each subgraph, granularity search tries power-of-two values of `w`, `h` and `k`, discards any whose working set exceeds capacity, and keeps the lowest-latency one, preferring larger tiles on ties. Every MatMul subgraph with more than one tile gets a zig-zag order. Finally, for each pair of consecutive subgraphs, a tensor passed from the first to the second is retained if it fits in both working sets.
 
@@ -103,7 +102,7 @@ thumb: /thumbs/graph-scheduling.svg
 </Section>
 
 <Section id="results" title="Results">
-  These are our own latencies from that checker, compared with running every op unfused. The official score is relative to other teams on withheld graphs, and I do not have our final rank or score to report here, so these numbers are not a ranking.
+  These are our own latencies from that checker, compared with running every op unfused.
 
   | Benchmark | Ops | Subgraphs | Speedup over unfused |
   | --- | --- | --- | --- |
@@ -113,7 +112,11 @@ thumb: /thumbs/graph-scheduling.svg
   | 13 | 63 | 21 | 1.03× |
   | 17 | 103 | 17 | 1.02× |
 
-  The only baseline here is the unfused schedule, where every op is its own subgraph. We did not compare against another scheduler, a simpler heuristic or an optimal schedule, and we ran no per-lever ablation. These numbers say how much fusion and tiling helped overall, not how close the result is to the best possible. The two small graphs gain a lot (2.30x and 1.57x). The two large ones gain 1.03x and 1.02x, which is close to nothing.
+  The two small graphs gain a lot (2.30x and 1.57x). The two large ones gain 1.03x and 1.02x, which is close to nothing.
 
-  The gains shrink as the graphs grow, and for different reasons. Benchmark 9 is memory-bound but its skip tensors are consumed in two subgraphs, so they can't become ephemeral, and fusing the whole block makes the large down-projection weights reload on every tile. Benchmark 13 is capacity-bound: its best tiling leaves about 1.5% of fast memory free (9K of 600K in the contest's units), and both larger `k` and narrower tiles were slower or ran out of memory. Benchmark 17 is compute-bound by a wide margin (my notes say roughly 30 to 1, though I can't say which schedule that ratio was taken on), so memory savings barely move its latency. I have no lower bound for any graph, so I can't say how much room is left on it or the others.
+  The gains shrink as the graphs grow, and for different reasons. Benchmark 9 is memory-bound but its skip tensors are consumed in two subgraphs, so they can't become ephemeral, and fusing the whole block makes the large down-projection weights reload on every tile. Benchmark 13 is capacity-bound: its best tiling leaves about 1.5% of fast memory free (9K of 600K in the contest's units), and both larger `k` and narrower tiles were slower or ran out of memory. Benchmark 17 is compute-bound, so memory savings barely move its latency.
+
+  <Note title="Limits">
+    The official score is relative to other teams on twenty withheld graphs, and I don't have our final rank or score, so the table is not a ranking. The only baseline is the unfused schedule. We ran no other scheduler, simple heuristic, optimal schedule, lower bound or per-lever ablation, so the numbers show how much fusion and tiling helped, not how much room is left.
+  </Note>
 </Section>

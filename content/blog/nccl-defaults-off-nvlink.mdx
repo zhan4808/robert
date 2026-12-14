@@ -13,7 +13,7 @@ updated: "2026-12-13"
 
 <Note title="summary">
 - NCCL picks an algorithm and protocol for every call from built-in link estimates, not from measurements of your fabric.
-- Inside one PCIe box the defaults land close to optimal. Across Ethernet, NCCL stays on Ring/LL well into the megabyte range, the slowest reasonable choice for decode-sized messages.
+- Inside one PCIe box the defaults land close to optimal. Across Ethernet, NCCL stays on Ring/LL well into the megabyte range, the slowest reasonable choice for the message sizes of high-concurrency decode.
 - A three-line tuner rules file (Tree/LL for small messages, Ring/LL128 in the middle, Ring/Simple for large) matched the best forced setting at every load.
 </Note>
 

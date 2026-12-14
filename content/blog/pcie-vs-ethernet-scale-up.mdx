@@ -57,7 +57,7 @@ At medium load across Ethernet, communication takes about as much of a decode st
 
 We also replayed an agentic coding trace: very long contexts, lots of prefix reuse. There the limit was KV-cache capacity, not communication, and the two fabrics landed at parity on the same layout.
 
-The layout turned out to be the interesting part. In MLA models (DeepSeek-style attention, here GLM-5.2), default tensor parallelism in vLLM and SGLang, without decode context parallelism, replicates the compressed KV cache on every rank, so doubling TP doesn't grow the cache pool. Pipeline parallelism does, because each stage only holds the cache for its own layers. For long-context MLA serving across 16 GPUs, PP2 × TP8 beat TP16, and by more than any difference between the fabrics.
+The layout turned out to be the interesting part. In MLA models (DeepSeek-style attention, here GLM-5.2), default tensor parallelism in vLLM and SGLang, without decode context parallelism, replicates the compressed KV cache on every rank. Doubling TP frees some weight memory, but every rank still holds the cache for every layer. Pipeline parallelism splits it, because each stage only holds the cache for its own layers. For long-context MLA serving across 16 GPUs, PP2 × TP8 beat TP16, and by more than any difference between the fabrics.
 
 <Diagram name="mla-kv" caption="Why pipeline parallelism grows an MLA model's KV pool and tensor parallelism doesn't: the same memory per GPU holds twice the tokens." />
 
@@ -71,7 +71,7 @@ After that fix, TP16 over Ethernet got a lot better at high load. It still trail
 
 ## If you're choosing
 
-<Diagram name="layout-map" caption="Which layout to run, by fabric and load, among the layouts we compared. Long-context MLA models are bound by KV-cache capacity, so pipeline parallelism wins there whatever joins the boxes." />
+<Diagram name="layout-map" caption="Which layout to run, by fabric and load, among the layouts we compared. Long-context MLA models are bound by KV-cache capacity, so pipeline parallelism beat TP16 there on both fabrics." />
 
 Over Ethernet, run independent replicas and keep every tensor-parallel group inside one box, with a tuned NCCL rule for anything that still has to cross. Over a PCIe fabric, one big TP16 group is worth testing once load picks up, but it hasn't been run against replicas. For long-context MLA models, PP2 × TP8 beat TP16 in our test, so check it and decode context parallelism (untested here) before you grow TP, and treat the fabric as secondary. And for prefill-heavy batch work, either fabric is fine, and the money is better spent elsewhere.
 

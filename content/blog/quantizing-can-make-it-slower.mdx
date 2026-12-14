@@ -9,11 +9,11 @@ kind: technical
 updated: "2026-12-13"
 ---
 
-Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that's actually true on an H100, and I ended up with a kernel that is about 1.4 to 1.5× faster than cuBLAS FP16 on large MLA-shaped weight matrices and about 0.7× as fast on small ones, with the sign flipping between 32 and 40 MiB.
+Quantization is sold on bytes. Store a weight in INT8 instead of FP16 and you read half as much memory, so a memory-bound layer should run up to twice as fast. I wanted to know when that's actually true on an H100, and I ended up with a kernel that is about 1.4× faster than cuBLAS FP16 on large MLA-shaped weight matrices when both stream from HBM and about 0.7× as fast on small ones, with the sign flipping between 32 and 40 MiB.
 
-Halving the bytes only helps if bytes were the cost. When a weight matrix fits in the GPU's L2, FP16 is already reading it from cache, and the INT8 kernel's extra work makes it slower. All of that is measured on one operator at a time in a warm loop, though. A full decode step reads each layer's weights once, with the rest of the model passing through L2 in between, so in serving the weights stream from HBM. On Qwen3-8B's five block GEMMs timed that way, quantizing all of them made the total slower even though some got faster, mostly because of weaknesses in my kernel. A mixture-of-experts layer gave the same shape of answer once I'd fixed five broken comparisons: weight-only quantization wins at small token counts and loses past a crossover.
+Halving the bytes only helps if bytes were the cost. When a weight matrix fits in the GPU's L2, FP16 is already reading it from cache, and the INT8 kernel's extra work makes it slower. All of that is measured on one operator at a time in a warm loop, though. A full decode step reads each layer's weights once, with the rest of the model passing through L2 in between, so in serving the weights stream from HBM. On Qwen3-8B's five block GEMMs, timed in the same warm loop, quantizing all of them made the total slower even though some got faster, mostly because of weaknesses in my kernel. A mixture-of-experts layer gave the same shape of answer once I'd fixed five broken comparisons: weight-only quantization wins at small token counts and loses past a crossover.
 
-This builds on an earlier write-up, [profiling MLA's absorbed-projection BMMs on H100](/projects/mla-profiling), where an INT4 kernel lost to FP16, mostly to dequantization overhead and partly because the weights were already in L2.
+This builds on a companion write-up, [profiling MLA's absorbed-projection BMMs on H100](/projects/mla-profiling), where an INT4 kernel lost to FP16, mostly to dequantization overhead and partly because the weights were already in L2.
 
 ## Why the earlier quantized kernels never won
 
@@ -38,7 +38,7 @@ H100 has 50 MB of L2 on paper. The sweep brackets the flip between 32 and 40 MiB
 
 W4A16 loses at every size. It moves a quarter of FP16's bytes and still can't win, which is the conversion ceiling from the previous section.
 
-A bigger batch doesn't rescue the 16 MiB shape either. W8A8 is 0.60 to 0.71× at batch 1 to 16 and worse beyond that, where cuBLAS is very strong and this shape gives the INT8 tiles little math per byte.
+A bigger batch doesn't rescue the 16 MiB shape either. W8A8 is 0.60 to 0.71× at batch 1 to 16 and worse beyond that, where cuBLAS is very strong and my kernel's tiling falls behind for reasons I didn't diagnose.
 
 ## How this squares with MARLIN
 

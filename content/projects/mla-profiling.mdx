@@ -1,7 +1,7 @@
 ---
 title: "Profiling MLA on an H100: Why INT4 Weights Made It Slower"
 shortTitle: MLA Profiling
-description: Two small matmuls in DeepSeek's attention cost more than the attention kernel in eager mode at batch size 1, and 4-bit weights made them about twice as slow.
+description: Two small matmuls in DeepSeek's attention, timed in a CUDA graph on H100, ran about twice as slow with 4-bit weights, and 8-bit only won once the FP16 weights outgrew L2.
 longDescription: DeepSeek's Multi-head Latent Attention (MLA) shrinks the KV cache by storing one compressed vector per token, then uses two batched matmuls per layer to connect that vector to the 128 attention heads. I measured those matmuls on an H100 with DeepSeek-V3 shapes and tried to speed them up with quantized weights.
 date: August 2026
 updated: "2026-12-13"
@@ -126,7 +126,7 @@ githubUrl: https://github.com/zhan4808/sglang
 <Section id="serving" title="What this means in a real engine">
   Every L2 result on this page comes from a loop that runs one operator on the same weights over and over. A real decode step reads each layer's 16 MiB once, and the rest of the model's weights pass through L2 in between, so these weights come from HBM.
 
-  That makes the forced-HBM row the one that matters. INT4 with this kernel is 0.89× there, still slower. I did not run W8A8 with forced-HBM weights. With decode captured in a CUDA graph, the BMMs cost much less in absolute terms than the eager numbers suggest.
+  That makes the forced-HBM row the one that matters. INT4 with this kernel is 0.89× there, still slower. The closest W8A8 case is the six-layer stack, where INT8 spills from L2 too and the win shrinks to 1.17×. With decode captured in a CUDA graph, the BMMs cost much less in absolute terms than the eager numbers suggest.
 
   Two things differ from my setup, and I measured neither. With FP8 BMMs the weights are 8 MiB each. And under 8-way tensor parallelism each GPU holds 16 heads, so a BMM's weights are 16 × 128 × 512 × 2 bytes = 2 MiB in FP16, about 0.6 µs of HBM time at 3.35 TB/s peak (derived). There is little left there for weight quantization to save.
 </Section>

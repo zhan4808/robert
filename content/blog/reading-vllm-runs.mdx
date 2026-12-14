@@ -58,7 +58,7 @@ vLLM prints the KV pool size at startup, and in our runs the running count lande
 
 <Diagram name="kv-cap" caption="What the KV-cache cap does to a sweep. Past it, extra concurrency waits in a queue: throughput stays flat and latency climbs. Illustrative." />
 
-Two things follow. Past the cap, more concurrency means more queueing, not more throughput, so if you're benchmarking beyond it you're measuring the queue. And a layout that grows the pool can win at high load even if each step is slower: two independent replicas each get their own pool, and for MLA models pipeline parallelism grows the pool while tensor parallelism doesn't ([part 3](/blog/pcie-vs-ethernet-scale-up)).
+Two things follow. Past the cap, more concurrency means more queueing, not more throughput, so if you're benchmarking beyond it you're measuring the queue. And a layout that grows the pool can win at high load even if each step is slower: two independent replicas each get their own pool, and for MLA models pipeline parallelism splits the cache across stages while tensor parallelism replicates it on every rank ([part 3](/blog/pcie-vs-ethernet-scale-up)).
 
 If the cache fills mid-generation, vLLM preempts the most recently admitted request, frees its cache, and recomputes it later. That shows up as wasted prefill and latency spikes rather than as a cap, so watch `vllm:kv_cache_usage_perc` near 1 and the preemption counter going up.
 

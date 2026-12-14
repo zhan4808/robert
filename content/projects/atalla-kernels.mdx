@@ -7,13 +7,14 @@ date: May 2026
 year: 2026
 order: 3
 tags:
-  - GPU Kernels
+  - Kernels
   - Computer Architecture
   - HW/SW Co-Design
   - VLIW
   - Systolic Array
   - PyTorch
 featured: false
+hidden: true
 thumb: /thumbs/atalla-kernels.svg
 githubUrl: https://github.com/Purdue-SoCET/atalla
 ---
@@ -79,7 +80,7 @@ githubUrl: https://github.com/Purdue-SoCET/atalla
   The kernel follows the FlashAttention structure: keep running max, denominator and output accumulators across tiles so the full N×N attention matrix never sits in SRAM. On top of that I'm working on three things.
 
   - Polynomial exp. A degree-3 Horner evaluation built from mul.vv and add.vv can stand in for expi.vi at inference accuracy, but a cubic is only accurate on a narrow interval. It needs range reduction first: split x into an integer power of two, applied through the exponent bits, and a small remainder for the polynomial. Any comparison against the 15-cycle expi.vi has to count that step.
-  - Conditional rescaling. Following FlashAttention-4, skip the rescale of the output accumulator when the running max doesn't change, which takes work off the vector unit when attention scores are locally stable.
+  - Conditional rescaling. Following FlashAttention-4, skip the rescale of the output accumulator unless the running max grows by more than a threshold, which takes work off the vector unit when attention scores are locally stable.
   - Tiling. Prefetch Q, K and V tiles with SDMA into alternating SCPAD partitions so loads can overlap systolic array compute.
 
   The co-design question underneath: can the vector unit rescale the previous tile's output while the accumulation buffers write the current tile's partial sums back to VEGGIE? The two use different hardware paths, so if they pipeline across tiles, that latency is hidden for free. I'm still checking this in the emulator.

@@ -12,6 +12,7 @@ tags:
   - Graph Optimization
   - ML Accelerators
 featured: true
+updated: "2026-12-14"
 thumb: /thumbs/graph-scheduling.svg
 ---
 
@@ -36,12 +37,12 @@ thumb: /thumbs/graph-scheduling.svg
   T_{\text{tile}} = \max\left(T_{\text{compute}},\; T_{\text{mem\_in}} + T_{\text{mem\_out}}\right)
   $$
 
-  A schedule's latency is the sum of that maximum over every tile in every subgraph, so the job is to minimise that sum. Memory savings only count on tiles where memory is the larger term; on a compute-bound tile they change nothing.
+  A schedule's latency is the sum of that maximum over every tile in every subgraph, so the job is to minimise that sum. Memory savings only count on tiles where memory is the larger term. On a compute-bound tile they change nothing.
 
   <Figure
     src="/graph-scheduling/4_roofline.webp"
     alt="Roofline model: compute-bound vs memory-bound regimes"
-    caption="Each granularity choice puts a tile at some arithmetic intensity. Below the ridge point the tile is memory-bound and fewer bytes mean less time; above it, only less compute helps."
+    caption="Each granularity choice puts a tile at some arithmetic intensity. Below the ridge point the tile is memory-bound and fewer bytes mean less time. Above it, only less compute helps."
   />
 </Section>
 
@@ -112,7 +113,13 @@ thumb: /thumbs/graph-scheduling.svg
   | 13 | 63 | 21 | 1.03× |
   | 17 | 103 | 17 | 1.02× |
 
+  The only baseline here is the unfused schedule, where every op is its own subgraph. I did not compare against another scheduler or against an optimal schedule, so these numbers say how much fusion and tiling helped, not how close the result is to the best possible. The two small graphs gain a lot (2.30x and 1.57x). The two large ones gain 1.03x and 1.02x, which is close to nothing.
+
   The gains shrink as the graphs grow, and for different reasons. Benchmark 9 is memory-bound but its skip tensors are consumed in two subgraphs, so they can't become ephemeral, and fusing the whole block makes the large down-projection weights reload on every tile. Benchmark 13 is capacity-bound: its best tiling leaves about 9K of 600K fast memory free, and both larger `k` and narrower tiles were slower or ran out of memory. Benchmark 17 is compute-bound by roughly 30 to 1, so nothing that saves memory moves its latency.
+
+  That 30 to 1 figure gives a ceiling for benchmark 17 (derived here, assuming it is the ratio of total compute time to total memory time). Every tile costs at least its compute time, so any schedule that does not recompute takes at least the total compute time. The unfused schedule takes at most compute plus memory, which is about 1 + 1/30 times the compute floor. Even a schedule with zero memory time could therefore be at most about 1.03x faster than unfused, and we reached 1.02x. This bounds only what memory savings can buy on that graph. It says nothing about better tilings that cut compute, and I have no equivalent bound for the other graphs, including the 5-op one, because the page does not carry their raw compute and memory times.
+
+  In inference terms, the small graphs look like a transformer block's elementwise ops fused into neighbouring matmuls, which is where fusion pays off. The large compute-bound graph looks like a prefill-sized matmul chain, where saving bytes barely matters. Decode-sized shapes sit on the memory-bound side, which is where this kind of scheduling would matter most. I did not test any of this on real inference kernels.
 
   <Figure
     src="/graph-scheduling/7_benchmark_results.webp"

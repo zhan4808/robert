@@ -8,72 +8,85 @@ order: -2
 kind: technical
 series: LLM inference without NVLink
 part: 3
-updated: "2026-12-10"
+updated: "2026-12-14"
 ---
 
 <Note title="summary">
-- Inside a box the two fabrics match. Between boxes, a PCIe-fabric hop costs a small fraction of an Ethernet crossing in the decode range.
-- Over Ethernet, two independent TP8 replicas beat one TP16 group. Over the PCIe fabric, TP16 pulls ahead of a single box from medium load and gave the best per-user generation rate we measured.
-- For long-context MLA models, KV-cache capacity matters more than the fabric: PP2 × TP8 beat TP16 by more than any fabric difference.
+- Inside a box the two fabrics matched. Between boxes, NCCL saw a PCIe-fabric hop cost a small fraction of an Ethernet crossing in the decode range.
+- Over Ethernet, two independent TP8 replicas beat one TP16 group. Over the PCIe fabric, TP16 pulled ahead of a single box from medium load and gave the best per-user generation rate of the layouts we ran there.
+- The decisive comparison, TP16 against two TP8 replicas on the PCIe rack, was never run. So I can't say that PCIe makes TP16 the better layout, only that it removes most of TP16's penalty.
+- The two racks ran different serving settings, so cross-rack throughput comparisons are weak evidence. The per-call all-reduce result is the solid one.
+- For long-context MLA models, KV-cache capacity mattered more than the fabric: PP2 × TP8 beat TP16 by more than any fabric difference. That test did not include data-parallel attention with expert parallelism.
 </Note>
 
-The first two parts were about what a single all-reduce costs when GPUs have no NVLink. This one zooms out to the decision people actually face: you have 16 GPUs in two boxes. Do you join the boxes with RoCE (RDMA over Converged Ethernet) or with a PCIe switch fabric, and how should you lay the model out on top?
+The first two parts were about what a single all-reduce costs when GPUs have no NVLink. This one zooms out to a decision people face: you have 16 GPUs in two boxes. Do you join the boxes with RoCE (RDMA over Converged Ethernet) or with a PCIe switch fabric, and how should you lay the model out on top?
 
-We had both setups side by side. One was the pair of 8-GPU boxes from before, joined by 400G RoCE through an Ethernet switch. The other was a rack with the same GPU model, where the boxes share a PCIe switch fabric instead. Astera makes PCIe switches, so weigh this part with that in mind.
+I had both setups side by side. One was the pair of 8-GPU boxes from before, joined by 400G RoCE through an Ethernet switch. The other was a rack with the same GPU model, where the boxes share a PCIe switch fabric instead. Astera, where I interned until November, makes PCIe switches, so weigh the PCIe results with that in mind. Read the claims below at their stated strength and no stronger.
 
-<Diagram name="two-fabrics" caption="The two setups. Inside a box they're the same; only the hop through the middle differs, and the Ethernet hop has a lot more in it." />
+## What was and wasn't controlled
+
+Four things limit what this post can claim.
+
+- The two racks ran different serving settings. One ran vLLM's async scheduling and the other didn't, and I never got to rerun them aligned. Any end-to-end throughput comparison across racks mixes fabric and scheduler effects. I only lean on cross-rack comparisons where the metric is the NCCL all-reduce itself, which doesn't depend on the scheduler.
+- TP16 against two TP8 replicas was run over Ethernet but not on the PCIe rack. This is the comparison the whole post is circling, and it's missing.
+- The charts below carry no axis values. This series shows only trends for Astera's fabric, so each trend is described against a named baseline and I don't give absolute or normalized numbers for it.
+- The MLA layout test compared TP16 with PP2 × TP8. It did not include data-parallel attention with expert parallelism, which is now the commonly recommended layout for these models. More on that below.
+
+<Diagram name="two-fabrics" caption="The two setups. Inside a box they're the same. Only the hop through the middle differs, and the Ethernet hop has a lot more in it." />
+
+A word on what "boxes share a PCIe fabric" means, since it's less familiar than Ethernet. PCIe switches can be built to connect more than one host, typically by bridging between separate PCIe address domains. NVIDIA's documentation of [non-transparent bridging](https://docs.nvidia.com/drive/drive-os-5.2.0.0L/drive-os/DRIVE_OS_Linux_SDK_Development_Guide/Interfaces/sys_components_non_transparent_bridging.html) describes the general mechanism. Traffic between GPUs in different boxes then goes over PCIe links through switches, with no NIC and no network protocol in the path. I'm not describing how this rack was wired or configured.
 
 ## Inside one box, nothing changes
 
-Per-call all-reduce latency on 8 local GPUs matched on both racks at every size. That's what you'd hope, since inside a box both are the same GPUs on the same kind of PCIe switch. Any difference between them comes from the hop between boxes.
-
-<Note title="caveat">
-End-to-end throughput did differ between the two racks' single boxes, and we traced it to the serving harness rather than the hardware: one ran vLLM's async scheduling and the other didn't. We never got to rerun them aligned, so I'd treat any cross-rack throughput comparison with care.
-</Note>
+Per-call all-reduce latency on 8 local GPUs matched on both racks at every size. That's what you'd expect, since inside a box both are the same GPUs on the same kind of PCIe switch. Any difference between them comes from the hop between boxes. End-to-end throughput of the two single boxes did differ, and I traced it to the scheduler setting above rather than the hardware.
 
 ## Across boxes, PCIe is much cheaper per call
 
-As NCCL sees it, a hop between the boxes over the PCIe fabric costs a small fraction of an Ethernet crossing. At large message sizes the two converge, for the same reason as in part 1: each GPU's own PCIe link is the bottleneck either way. The whole difference lives in the decode range.
+As NCCL measured it, a hop between the boxes over the PCIe fabric cost a small fraction of an Ethernet crossing. At large message sizes the two converge, for the same reason as in part 1: each GPU's own PCIe link is the bottleneck either way. The whole difference lives in the decode range.
 
-It's part 1's startup term again, with a much smaller fixed cost for the steps that leave the box. And it compounds: a 16-GPU tensor-parallel decode step makes around a hundred all-reduces, and each one crosses between the boxes twice.
+This is part 1's startup term again, with a much smaller fixed cost for the steps that leave the box. And it compounds. A 16-GPU tensor-parallel decode step makes on the order of a hundred all-reduces, and each one crosses between the boxes twice.
 
 ## What that means for layouts
 
-There are three sensible ways to use 16 GPUs in two boxes. You can run one tensor-parallel group across all of them (TP16), run two independent 8-GPU servers side by side (2 × TP8), or split the model into two pipeline stages with eight-way tensor parallelism inside each box (PP2 × TP8). The first sends traffic across the boxes on every all-reduce; the second never does; the third hands activations over once per step.
+There are three sensible ways to use 16 GPUs in two boxes. You can run one tensor-parallel group across all of them (TP16), run two independent 8-GPU servers side by side (2 × TP8), or split the model into two pipeline stages with eight-way tensor parallelism inside each box (PP2 × TP8). The first sends traffic across the boxes on every all-reduce. The second never does. The third hands activations over once per step.
 
 <Diagram name="layouts" caption="Three ways to use 16 GPUs in two boxes, and what each one sends between the boxes on every step." />
 
-Which one wins depends on the fabric and on how loaded the server is, so here is how throughput moves with concurrency for each layout.
+Which one wins depends on the fabric and on how loaded the server is. The chart shows how throughput moves with concurrency for each layout.
 
-<Diagram name="scale-up-trends" caption="Throughput as concurrency grows, for each layout on each fabric. Trends only: the shapes, orderings and crossovers are what we measured; the axes carry no values. TP16 against two replicas wasn't measured on the PCIe rack, so it isn't drawn there." />
+<Diagram name="scale-up-trends" caption="Throughput as concurrency grows, for each layout on each fabric. Trends only: the shapes, orderings and crossovers are what we measured, and the axes carry no values. TP16 against two replicas wasn't measured on the PCIe rack, so it isn't drawn there." />
 
-Over Ethernet, one box climbs quickly and then flattens once its KV cache fills up. Two replicas are each that same box at half the load. Two independent cache pools flatten twice as high and twice as late. Because they never touch the network, nothing about the fabric slows them down. TP16 starts behind a single box because the per-call startup cost repeats on every cross-box all-reduce, around a hundred times per decode step, and it only passes that box once the box has run out of cache. Tuning NCCL's protocol choice ([part 2](/blog/nccl-defaults-off-nvlink)) lifts TP16 a long way at high load, but does nothing at low load, where it's fixed latency all the way down, and it never catches the replicas.
+Over Ethernet, the baseline is a single 8-GPU box. It climbs quickly and then flattens once its KV cache fills up. Two replicas are each that box at half the load, with two independent cache pools, so they flatten higher and later. They never touch the network, so the fabric can't slow them. TP16 starts below the single box because the per-call startup cost repeats on every cross-box all-reduce, and it only passes that box once the box has run out of cache. Tuning NCCL's protocol choice ([part 2](/blog/nccl-defaults-off-nvlink)) lifts TP16 a long way at high load but does nothing at low load, where it's fixed latency all the way down, and it never catches the replicas.
 
-Over the PCIe fabric, the crossing is cheap enough that splitting one tensor-parallel group across the boxes costs almost nothing. TP16 tracks a single box at low load and pulls ahead from medium concurrency on. We didn't run TP16 against two replicas head to head on that rack, so I've left that comparison out rather than guess at it. What we did see is that TP16 gave the best per-user generation rate of anything we ran there, which is the reason to want it: it buys per-request latency that replicas can't.
+Over the PCIe fabric, the same baseline is a single box on that rack. TP16 tracks it at low load and pulls ahead from medium concurrency on. That fits the cheaper crossing, but it's also the comparison most exposed to the scheduler difference, so I'd call it suggestive. TP16 also gave the best per-user generation rate of anything I ran on that rack, which is the reason to want it: it can buy per-request latency that replicas can't.
 
-At medium load across Ethernet, communication takes about as much of a decode step as compute does, while over the PCIe fabric it's a modest slice. And for prefill-heavy traffic the fabric barely mattered, because large messages hit each GPU's own PCIe link either way.
+What I can't tell you is whether TP16 beats two replicas on the PCIe rack. Over Ethernet, replicas won at high load. A cheaper crossing narrows that gap, and it could close or reverse it, but nothing I measured shows which. The experiment that would settle it is TP16 against 2 × TP8 on the PCIe rack, at matched scheduler settings and across the same concurrency sweep. Until then, "PCIe makes TP16 viable" is what the data supports, and "PCIe makes TP16 the right choice" is not.
+
+At medium load across Ethernet, communication took about as much of a decode step as compute did, while over the PCIe fabric it was a modest slice. For prefill-heavy traffic the fabric barely mattered, because large messages hit each GPU's own PCIe link either way.
 
 ## When the network stops mattering
 
-We also replayed an agentic coding trace: very long contexts, lots of prefix reuse. There the limit was KV-cache capacity, not communication, and the two fabrics landed at parity on the same layout.
+I also replayed an agentic coding trace with very long contexts and lots of prefix reuse. There the limit was KV-cache capacity, not communication, and the two fabrics landed at parity on the same layout.
 
-The layout turned out to be the interesting part. In MLA models (DeepSeek-style attention, here GLM-5.2), default tensor parallelism in vLLM and SGLang, without decode context parallelism, replicates the compressed KV cache on every rank, so doubling TP doesn't grow the cache pool. Pipeline parallelism does, because each stage only holds the cache for its own layers. For long-context MLA serving across 16 GPUs, PP2 × TP8 beat TP16, and by more than any difference between the fabrics.
+The layout turned out to be the interesting part. In MLA models (DeepSeek-style attention, here GLM-5.2), plain tensor parallelism replicates the compressed KV cache on every rank, so doubling TP doesn't grow the cache pool. [vLLM's large-scale serving write-up](https://vllm.ai/blog/2025-12-17-large-scale-serving) makes the same point about MLA and tensor parallelism. Pipeline parallelism does grow the pool, because each stage only holds the cache for its own layers. For long-context MLA serving across 16 GPUs, PP2 × TP8 beat TP16, and by more than any difference between the fabrics.
 
 <Diagram name="mla-kv" caption="Why pipeline parallelism grows an MLA model's KV pool and tensor parallelism doesn't: the same memory per GPU holds twice the tokens." />
 
-One more thing we learned the hard way on that trace: every layout fell apart once the working set of contexts outgrew the cache. The prefix-cache hit rate fell off a cliff, and time to first token went with it.
+This test left out the layout the op-ed calls standard for these models, which is data-parallel attention with wide expert parallelism. [vLLM](https://vllm.ai/blog/2025-12-17-large-scale-serving) and [SGLang](https://sgl-project.github.io/_sources/advanced_features/dp_dpa_smg_guide.md) both recommend it for MLA, because each attention rank keeps its own KV rather than a copy of everyone's. I'd expect it to remove the replication problem that PP2 × TP8 works around, which would weaken the case for pipeline parallelism, though I haven't run it. It would also change which fabric matters. Expert-parallel dispatch and combine across two boxes is an all-to-all pattern with small messages, so the per-call crossing cost would probably matter more there than for TP16, not less. That is a prediction, not a result. The conclusion I'd keep is narrower: among TP16 and PP2 × TP8, capacity beat fabric.
 
-## Where Ethernet's cost actually lives
+One more thing from that trace. Every layout fell apart once the working set of contexts outgrew the cache. The prefix-cache hit rate fell off a cliff, and time to first token went with it.
+
+## Where Ethernet's cost lives
 
 It's tempting to read all of this as "Ethernet is slow." The wire wasn't. The fabric ran near line rate and the switch hop was a small part of each crossing. The cost sits in two places: the host-side path (NCCL's proxy thread, the NIC's side of PCIe, turning GPU writes into RDMA), and NCCL's protocol choice, which part 2 fixed in software.
 
-After that fix, TP16 over Ethernet got a lot better at high load. It still trailed two independent replicas, though, and nothing changed at low load, where fixed latency is everything. Which leaves an open question for hardware: how much of the remaining crossing cost can move out of software and into the fabric?
+After that fix, TP16 over Ethernet got a lot better at high load. It still trailed two independent replicas, and nothing changed at low load, where fixed latency is everything. That leaves an open question for hardware: how much of the remaining crossing cost can move out of software and into the fabric?
 
 ## If you're choosing
 
 <Diagram name="layout-map" caption="Which layout to run, by fabric and load, among the layouts we compared. Long-context MLA models are bound by KV-cache capacity, so pipeline parallelism wins there whatever joins the boxes." />
 
-Over Ethernet, run independent replicas and keep every tensor-parallel group inside one box, with a tuned NCCL rule for anything that still has to cross. Over a PCIe fabric, one big TP16 group is worth it once load picks up, and it's the layout to reach for when per-request latency matters. For long-context MLA models, grow the KV pool with pipeline parallelism before you grow TP, and treat the fabric as secondary. And for prefill-heavy batch work, either fabric is fine; the money is better spent elsewhere.
+Over Ethernet, run independent replicas and keep every tensor-parallel group inside one box, with a tuned NCCL rule for anything that still has to cross. That one is measured. Over a PCIe fabric, TP16 is worth testing once load picks up, and it's the layout I'd try first when per-request latency matters. I wouldn't call it the winner until it's been run against replicas. For long-context MLA models, grow the KV pool with pipeline parallelism before you grow TP, and treat the fabric as secondary, with the caveat above about data-parallel attention. For prefill-heavy batch work, either fabric is fine.
 
 Every conclusion in this series came from a lot of serving runs, and plenty of them were wrong the first time. [Part 4](/blog/reading-vllm-runs) is about reading a run without fooling yourself.
 

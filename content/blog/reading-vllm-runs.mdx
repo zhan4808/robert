@@ -8,37 +8,42 @@ order: -1
 kind: technical
 series: LLM inference without NVLink
 part: 4
-updated: "2026-12-10"
+updated: "2026-12-14"
 ---
 
 <Note title="summary">
 - One serving run sweeps all-reduce sizes from kilobytes (decode) to tens of megabytes (prefill), so no single microbenchmark point stands in for it.
-- A fixed-count benchmark has a ramp, a plateau and a drain. Only the plateau is steady state, and a whole-run average mixes all three.
+- A burst benchmark (all prompts sent at once) has a ramp, a plateau and a drain. The plateau is decode-only, so it overstates what a server fed continuously would deliver, and a whole-run average mixes all three phases.
+- For a throughput number, use many more prompts than concurrency or an open-loop request rate. Judge the result by p50 and p99 TTFT, inter-token latency and goodput under an SLO.
 - When throughput stops rising with concurrency, first check whether the running batch is smaller than what you sent. If it is, a cap binds (KV cache, `max_num_seqs`, or the client). If it isn't, the step itself is the limit.
-- Most mistakes produce a plausible wrong number: eager-mode profiles, prefix caching, inherited file limits, power caps. The checklist at the end catches them.
+- Most mistakes produce a plausible wrong number: eager-mode profiles, prefix caching, inherited file limits, power caps. A checklist at the end catches them.
 </Note>
 
-The first three parts of this series leaned on a lot of vLLM runs across 4, 8 and 16 GPUs, and many of them were wrong the first time. This is the field guide I wish I'd had at the start: how to read what a run is actually doing, and how to tell a real number from an artifact.
+The first three parts of this series leaned on a lot of vLLM runs across 4, 8 and 16 GPUs, and many of them were wrong the first time. The biggest trap is the shape of the run itself: a burst benchmark has a flat stretch that looks like steady state and isn't. This post covers that, why throughput stops rising with concurrency, how to report a run the way production judges it, and the smaller mistakes that cost us GPU time.
 
 ## What one step sends
 
 A serving step is prefill, decode, or a mix of the two. The number of all-reduces per step is fixed by the model's layer count, but their size depends on what's in the step.
 
-In a decode step, the tokens in the step are just the running requests, so each message is running requests × hidden size × 2 bytes in bf16: tiny at low load, a few megabytes at high load. In a prefill step, the tokens are the chunk budget (`max_num_batched_tokens`); at 8,192 tokens and hidden size 4096 that's 64 MiB per all-reduce. Mixed steps carry a prefill chunk plus every running decode token, so they land in between.
+In a decode step, the tokens in the step are just the running requests, so each message is running requests × hidden size × 2 bytes in bf16: tiny at low load, a few megabytes at high load. In a prefill step, the tokens are the chunk budget (`max_num_batched_tokens`). At 8,192 tokens and hidden size 4096 that's 64 MiB per all-reduce. Mixed steps carry a prefill chunk plus every running decode token, so they land in between.
 
 That's why no single microbenchmark point can stand in for a serving run. One session sweeps from kilobytes to tens of megabytes, and the best NCCL setting changes along the way, as [part 2](/blog/nccl-defaults-off-nvlink) showed.
 
 ## What a run looks like over time
 
-A benchmark that sends a fixed number of prompts at a fixed concurrency goes through three phases, and they look nothing alike from the GPU's side. vLLM's scheduler has two queues, waiting and running, and every step packs one flat batch of tokens from the running requests, up to the token budget. Prefill and decode aren't separate queues. A request is "in prefill" while it still owes prompt tokens and "in decode" once it owes one token per step.
+A burst benchmark sends all its prompts at once, or as many as a concurrency cap allows when the prompt count equals that cap. It goes through three phases, and they look nothing alike from the GPU's side. vLLM's scheduler has two queues, waiting and running, and every step packs one flat batch of tokens from the running requests, up to the token budget. Prefill and decode aren't separate queues. A request is "in prefill" while it still owes prompt tokens and "in decode" once it owes one token per step.
 
 <Diagram name="run-phases" caption="Tokens per step and running requests across one run of 512 requests, each 3,584 tokens in and 512 out, under vLLM's default 8,192-token budget. A simple model, not a measurement: real ramps are noisier and real drains have a tail." />
 
-- **Ramp.** Requests are admitted as fast as the token budget allows. Every step is full: mostly prefill chunks, plus one decode token for each request that has already finished its prompt. With 3,584-token prompts and an 8,192-token budget, that's about two new requests per step, so the ramp lasts about 512 × 3,584 / 8,192 ≈ 224 steps. These steps are big, the all-reduces are budget-sized (64 MiB at hidden size 4096), and they're often too large for the captured CUDA graphs, so they run piecewise or eager.
-- **Plateau.** Everything is admitted and nothing has finished. Every step is decode only, one token per running request, so each step is 512 tokens and the all-reduces are small and latency-bound. This is the only phase that matches the steady state a throughput number implies.
-- **Drain.** Requests finish in roughly the order they arrived, so the batch shrinks step by step and throughput falls with it.
+- Ramp. Requests are admitted as fast as the token budget allows. Every step is full: mostly prefill chunks, plus one decode token for each request that has already finished its prompt. With 3,584-token prompts and an 8,192-token budget, that's about two new requests per step, so the ramp lasts about 512 × 3,584 / 8,192 ≈ 224 steps. These steps are big, the all-reduces are budget-sized (64 MiB at hidden size 4096), and they're often too large for the captured CUDA graphs, so they run piecewise or eager.
+- Plateau. Everything is admitted and nothing has finished. Every step is decode only, one token per running request, so each step is 512 tokens and the all-reduces are small and latency-bound.
+- Drain. Requests finish in roughly the order they arrived, so the batch shrinks step by step and throughput falls with it.
 
-The plateau starts when the ramp ends and lasts until the first request finishes, so its length is about the output length minus the ramp. With short outputs or long prompts it can vanish entirely, and the whole run is ramp and drain. A tokens-per-second number averaged over such a run says more about the run's length than about the server. Quote throughput from the plateau, or make the run long enough that the plateau dominates.
+The plateau starts when the ramp ends and lasts until the first request finishes. With short outputs or long prompts it can vanish entirely, and the whole run is ramp and drain. A tokens-per-second number averaged over such a run says more about the run's length than about the server.
+
+My first instinct was to quote the plateau instead, and that is also wrong. In a burst run every prompt has already been prefilled by the time the plateau starts, so its steps carry no prefill at all. A server in real service never gets that. Requests keep arriving, and with chunked prefill (on by default in V1) the scheduler fills each step with decodes first and then spends the leftover token budget on prefill chunks from new arrivals ([vLLM docs](https://docs.vllm.ai/en/latest/configuration/optimization/)). Those mixed steps are longer, so decode tokens per second drop. The burst plateau is a decode-only ceiling. It is a useful number, but it is not serving throughput.
+
+For a throughput figure, send many more prompts than the concurrency cap, so requests finish and are replaced while the server is full and the ramp and drain become a small slice of the run. Or drive the server open loop, as below.
 
 ## Why throughput goes flat
 
@@ -76,9 +81,19 @@ If the cache fills mid-generation, vLLM preempts the most recently admitted requ
 
 *Communication or graph fallbacks.* All-reduce size grows with the batch, and at certain sizes NCCL switches protocol and pays a bigger fixed cost per call ([part 2](/blog/nccl-defaults-off-nvlink)). Decode batches bigger than the largest captured CUDA graph also fall back to piecewise or eager execution. Both show up as a step-time jump at a specific batch size rather than a smooth bend, so plot step time against batch size, not just throughput against concurrency.
 
+## Open loop, fixed outputs and percentiles
+
+A closed-loop run holds concurrency fixed and sends the next request when one finishes. It tells you capacity, but the load adapts to the server, so a slow server just sees fewer arrivals. Production traffic doesn't wait for you. An open-loop run fixes the arrival rate instead, and the server either keeps up or builds a queue.
+
+In `vllm bench serve` ([CLI reference](https://docs.vllm.ai/en/latest/cli/bench/serve/)), `--request-rate` sets requests per second, and the default `inf` sends everything at time 0, which is the burst run above. A finite rate draws arrivals from a Poisson process, and `--burstiness` below 1 makes them clumpier. `--max-concurrency` caps requests in flight on top of that, so with both set the effective rate can be lower than the one you asked for. Sweep the rate. Below capacity, throughput just equals the offered rate and tells you nothing, while latency shows how close you are. Above capacity, the queue grows for as long as the run lasts, so TTFT depends on run length and you should treat those points as overload, not as a measurement.
+
+Two more settings keep the comparison honest. `--ignore-eos` makes each request generate its full `--random-output-len` tokens. Without it, random prompts hit EOS at arbitrary points, output length drifts between runs and layouts, and tokens per second partly measures the model's habits. And report latency as percentiles, since an average hides the tail users feel. `--percentile-metrics` selects TTFT, TPOT and ITL (and e2el), and `--metric-percentiles` adds percentiles such as `50,99` beyond the default p99. TPOT is a per-request average of decode time per token, while ITL is every individual gap, so ITL is where a prefill chunk stalling decodes shows up. In a burst run, the p99 TTFT mostly measures the ramp, because the last request waits behind every prefill ahead of it. For 512 requests that is on the order of the 224 steps computed above.
+
+The number production cares about is goodput, the rate of requests that meet a latency target. `--goodput ttft:500 tpot:50` takes SLOs in milliseconds (keys `ttft`, `tpot`, `e2el`), and the report counts only requests inside all of them. The pick-a-layout question then becomes: what is the highest request rate at which, say, p99 TTFT and ITL stay inside the SLO? That is often a very different ranking from peak tokens per second. A layout with a larger KV pool or smaller all-reduces can lose the peak-throughput comparison and win this one, and the reverse also happens. I haven't rerun the series' layout comparisons this way, so the layout conclusions in parts 1 to 3 are throughput comparisons, not SLO comparisons.
+
 ## What cost us GPU time
 
-Most of these produce a wrong number that looks right. Two of them just hang the run. Roughly in the order you'll run into them:
+Most of these produce a wrong number that looks right. Two of them just hang the run.
 
 ### The profiler
 
@@ -86,13 +101,13 @@ Eager mode invents communication. Profiling with `--enforce-eager` counts the ga
 
 <Diagram name="eager-vs-graph" caption="Why eager-mode profiles overstate communication: launch gaps turn into spin time inside the collective, and graph replay removes them." />
 
-The catch is that graph-replayed collectives are invisible to the NCCL profiler, because a replayed graph emits no events. That's the reason sizes have to come from eager runs in the first place.
+Graph-replayed collectives, though, are invisible to the NCCL profiler, because a replayed graph emits no events. That's the reason sizes have to come from eager runs in the first place.
 
 Profiling itself has a cost, even in graph mode. Nsight Systems overhead is noticeable at one request, where a step is short, and negligible at high load. Compare profiled steps with profiled steps, and quote client-side throughput from unprofiled runs.
 
 ### The server
 
-The vLLM version we used doesn't log preemptions. A slide deck of ours said "zero preemptions" right up until `/metrics` showed otherwise; read `vllm:num_preemptions_total`, and for anything cache-related, watch the prefix-cache hit rate too.
+The vLLM version we used doesn't log preemptions. A slide deck of ours said "zero preemptions" right up until `/metrics` showed otherwise. Read `vllm:num_preemptions_total`, and for anything cache-related, watch the prefix-cache hit rate too.
 
 Prefix caching plus a fixed random seed inflates low-concurrency points, because repeated prompts hit the cache. Pass `--no-enable-prefix-caching` for synthetic sweeps.
 
@@ -108,13 +123,15 @@ A run that finishes much faster than its twin probably crashed. Check the logs b
 
 ### The machine
 
-Clocks and power caps move results; one power cap throttled prefill far more than decode, so record clock and power state with every result. Shared machines contaminate results too: someone else's job on the same GPUs or NICs will quietly change your numbers, so check for other processes before every run, not just the first.
+Clocks and power caps move results. One power cap throttled prefill far more than decode, so record clock and power state with every result. Shared machines contaminate results too, since someone else's job on the same GPUs or NICs will quietly change your numbers, so check for other processes before every run, not just the first.
 
 ## Before you trust a number
 
 - Graph mode, with the profiler off for the throughput number
 - Zero failed requests, and completed equals prompts sent
-- Throughput quoted from the plateau, not averaged over ramp and drain
+- Throughput from a run with prompts well above concurrency, or from an open-loop rate, not from a burst average or the burst plateau
+- `--ignore-eos` set, so every request has the same output length
+- p50 and p99 TTFT and ITL reported next to throughput, and goodput under a stated SLO when comparing layouts
 - Running requests checked against the concurrency sent, and the binding cap named (KV, `max_num_seqs`, or the client)
 - Step time plotted against batch size, to catch protocol switches and graph fallbacks
 - Prefix caching off for synthetic prompts
@@ -123,10 +140,10 @@ Clocks and power caps move results; one power cap throttled prefill far more tha
 - More than one launch per setting, if any rank crosses hosts
 - Nobody else on the machines
 
-That's the series. If I had to compress all four parts into a sentence: without NVLink, communication cost is mostly fixed per-call latency, NCCL's defaults don't know your fabric, the fabric should decide your layout, and none of it means anything until you've checked the measurement.
+That closes the series. Without NVLink, communication cost is mostly fixed per-call latency, NCCL's defaults don't know your fabric, and the fabric should decide your layout. None of it means anything until the measurement holds up.
 
 *Thanks to Helia Naeimi, Chris Petersen and Haoyuan Xu at Astera Labs. The views are mine, not Astera's.*
 
-*Updated December 10, 2026 with the sections on how a run moves through ramp, plateau and drain, and why throughput goes flat.*
+*Updated December 14, 2026. The plateau is now described as a decode-only ceiling, not steady state, and there is a new section on open-loop rates, percentiles and goodput. The December 10 update added the ramp, plateau and drain model and the section on why throughput goes flat.*
 
 *Dated by when the measurements were done, in summer and fall 2026. Written up in November.*

@@ -1,10 +1,10 @@
 ---
 title: "Profiling MLA on an H100: Why INT4 Weights Made It Slower"
 shortTitle: MLA Profiling
-description: Two small matmuls in DeepSeek's attention take more time than the attention kernel at batch size 1, and 4-bit weights made them about twice as slow.
+description: A 4-bit weight kernel for the two batched matmuls in DeepSeek's MLA ran at half the speed of FP16 on an H100. Separating the cache from the kernel shows where the time went, and why it matters less under 8-way tensor parallelism.
 longDescription: DeepSeek's Multi-head Latent Attention (MLA) shrinks the KV cache by storing one compressed vector per token, then uses two batched matmuls per layer to connect that vector to the 128 attention heads. I measured those matmuls on an H100 with DeepSeek-V3 shapes and tried to speed them up with quantized weights.
 date: August 2026
-updated: "2026-12-11"
+updated: "2026-12-14"
 year: 2026
 order: 1
 tags:
@@ -22,12 +22,12 @@ githubUrl: https://github.com/zhan4808/sglang
 ---
 
 <Note title="summary">
-- At batch size 1, MLA's two projection matmuls take 61% of the attention layer's time, more than the attention kernel. That's in eager mode. Inside a CUDA graph each one drops from about 17 µs to 4.8 µs.
-- Their weights are a fixed 16 MB each, so 4-bit weights looked like an easy win: almost no accuracy cost (+0.05 perplexity) and a predicted 3.9× speedup. My INT4 kernel ran at about half the speed of FP16 instead.
-- Most of the loss is the kernel itself. Unpacking 4-bit values makes it take 2.7× longer than its memory traffic needs, and it loses to FP16 (0.89×) even when FP16 has to read from HBM.
-- The rest is the cache. In a benchmark loop the 16 MB fits in the H100's L2, which really holds about 36 MB, not the 50 MB on the spec sheet. That drops INT4 from 0.89× to 0.52×.
-- An INT8 kernel that skips the unpacking (W8A8) is 1.4 to 1.5× faster than FP16 once the weights pass about 36 MB, and slower below that. In a real engine the weights come from HBM, so that's the version worth testing there.
-- Default NCU flushes the cache and per-launch event timing has a 15 µs floor, so both hide this effect. I now time microsecond kernels inside CUDA graphs.
+- My INT4 weight kernel for MLA's two projection matmuls ran at 0.52× the speed of FP16 on an H100 (9.1 µs against 4.8 µs, graph-timed, batch size 1). A bytes-only roofline had predicted 3.9× faster, with only +0.05 perplexity.
+- A controlled test splits the loss. Even with FP16 forced to read from HBM, INT4 is 0.89×, so the unpacking kernel is the main problem. It takes 2.7× longer than its memory traffic needs. The cache accounts for the drop from 0.89× to 0.52×, because in a benchmark loop FP16's 16 MB of weights sit in L2, which holds about 36 MB effectively, not the 50 MB on the spec sheet.
+- An INT8 kernel with no unpacking (W8A8) is 1.4 to 1.5× faster than FP16 once the weights pass about 36 MB, and 0.70× at the real 16 MB shape.
+- The baseline is FP16 with all 128 heads on one GPU. Under 8-way tensor parallelism each GPU has 16 heads, so each BMM's weights are 2 MB and cost about 0.6 µs of HBM time. That is small next to the 4.8 µs a 16 MB BMM takes, so weight quantization has little left to win there. The results apply most to single-GPU or data-parallel attention.
+- In eager mode at batch size 1 the two BMMs are 61% of MLA layer time, but about 15 µs of each launch is a timing floor. Graph-timed, one BMM is 4.8 µs. The 61% is an eager number and I have no graph-timed share.
+- Default NCU flushes the cache and per-launch event timing has a 15 µs floor, so both hide the cache effect. I now time microsecond kernels inside CUDA graphs.
 </Note>
 
 <Section id="background" title="What the two matmuls do">
@@ -38,11 +38,11 @@ githubUrl: https://github.com/zhan4808/sglang
   - BMM1 multiplies each head's query by that head's key up-projection, so attention scores are computed straight against the latent.
   - BMM2 takes the attention output, which is still a latent vector, and multiplies it by the value up-projection to get each head's 128-value output.
 
-  On DeepSeek-V3 shapes each BMM is 128 small matmuls, one per head, of a \[batch × 128] matrix by a \[128 × 512] matrix or the reverse. The weights are 128 × 128 × 512 × 2 bytes = 16 MB per BMM in FP16, whatever the batch size or context length. Attention kernel benchmarks time only the attention kernel, so these BMMs don't show up in them.
+  On DeepSeek-V3 shapes each BMM is 128 small matmuls, one per head, of a \[batch × 128] matrix by a \[128 × 512] matrix or the reverse. The weights are 128 × 128 × 512 × 2 bytes = 16 MB per BMM in FP16, whatever the batch size or context length. Attention kernel benchmarks time only the attention kernel, so these BMMs don't show up in them. Everything below uses the full 128 heads and FP16 weights, which is not how DeepSeek-V3 is usually served. [What this means for real serving](#serving) covers that.
 </Section>
 
 <Section id="cost" title="How much time they take">
-  I timed both BMMs separately from the FlashInfer MLA attention kernel, launch by launch with CUDA events and no CUDA graph (eager mode). At batch size 1 the two BMMs take 35.6 µs per layer and the attention kernel 23.0 µs, so the BMMs are 61% of the time. Across 61 layers that's 2.17 ms per token.
+  I timed both BMMs separately from the FlashInfer MLA attention kernel, launch by launch with CUDA events and no CUDA graph (eager mode). At batch size 1 the two BMMs take 35.6 µs per layer and the attention kernel 23.0 µs, so the BMMs are 61% of the time. Across 61 layers that's 2.17 ms per token. This is an eager-mode figure and the rest of this section explains why it overstates the cost in a real engine.
 
   <Diagram
     name="mla-time-split"
@@ -91,13 +91,15 @@ githubUrl: https://github.com/zhan4808/sglang
 
   NCU agrees. Across weight sizes, cuBLAS FP16 keeps the SMs under 15% busy while DRAM use rises from 35% to 83%. The INT4 kernel keeps the SMs 33% to 79% busy with DRAM under 23%. Useful math never passes 4.6 TFLOPS, 0.5% of peak, so the SMs are busy unpacking, not multiplying.
 
-  That's a result about my kernel. Production INT4 kernels like Marlin unpack with cheaper bit tricks and report close to 4× on large layers at small batch sizes, so a better W4A16 kernel would close some of this gap. I didn't test one here.
+  That's a result about my kernel. Two limitations are known. It pads the batch dimension to the 16-row minimum, where swapping the operands would put the 128 or 512 wide weight dimension on M and pad only the batch side. And I didn't run a Marlin-class kernel as a control. [Marlin](https://github.com/IST-DASLab/marlin) unpacks with cheaper bit tricks and reports a peak of 3.87× over FP16 on an A10, kept up to batch sizes of about 16 to 32, on layers that stream from HBM. A better W4A16 kernel would close some of the gap here. How much, I can't say.
 </Section>
 
 <Section id="cache" title="How much L2 actually holds">
   NCU flushes the caches before every measured launch by default (`--cache-control all`), so a default profile can't show L2 residency at all. With `--cache-control none` in a warm loop, `torch.bmm` re-reads only 4.0 MB from DRAM per launch at the 16 MB size, so about 75% of the weight comes from L2. At 32 MB it re-reads 2.2 MB. From 40 MB up, nearly the whole weight comes from DRAM again.
 
   So L2 holds about 36 MB of these weights in practice, not the 50 MB on the spec sheet, and the drop-off falls between 32 and 40 MB. Below it the weights arrive at 3.5 to 4.6 TB/s. That's above HBM's 3.35 TB/s peak, which only L2 can explain, but far below L2's headline bandwidth.
+
+I haven't tested why the number is 36 and not 50, and two things I saw don't have an explanation yet. The H100's L2 is split into two partitions, and microbenchmarks of the [H800](https://arxiv.org/pdf/2501.12084) (same Hopper L2, 50 MB) show a far-partition hit costs about 414 cycles against 258 for a near one. [Chips and Cheese](https://chipsandcheese.com/p/nvidias-h100-funny-l2-and-tons-of-bandwidth) also find bandwidth falling once a workload outgrows the near partition. My hypothesis is that lines used by SMs on both sides get cached in both partitions, which would lower the effective capacity for a weight read by every SM. The same hypothesis could explain the second oddity, that DRAM re-reads don't rise with size: 4.0 MB at 16 MB but 2.2 MB at 32 MB. Replacement policy and block scheduling order are other candidates. A test would be to pin the thread blocks that read each weight slice to one side and see whether the capacity moves.
 
   Event timing has its own trap. Launch by launch, it has a floor near 15.5 µs on this setup: a 0.5 MB bmm times the same as a 16 MB one, which hides exactly the sizes where the cache matters. Inside a CUDA graph the same FP16 kernel takes 3.5 µs at 8 MB, 7.3 µs at 32 MB and 16.6 µs at 40 MB.
 
@@ -123,9 +125,15 @@ githubUrl: https://github.com/zhan4808/sglang
 </Section>
 
 <Section id="serving" title="What this means in a real engine">
-  Every L2 result on this page comes from a loop that runs one operator on the same weights over and over. A real decode step reads each layer's 16 MB once, and the rest of the model's weights pass through L2 in between, so these weights come from HBM.
+  Every L2 result above comes from a loop that runs one operator on the same weights over and over. A real decode step reads each layer's weights once, and the rest of the model's weights pass through L2 in between, so these weights come from HBM. That makes the forced-HBM row the one that matters. INT4 with this kernel is 0.89× there, still slower. The stacking result says W8A8 wins once the weights can't stay in L2. And with decode captured in a CUDA graph, the BMMs cost much less in absolute terms than the eager numbers suggest.
 
-  That makes the forced-HBM row the one that matters. INT4 with this kernel is 0.89× there, still slower. The stacking result says W8A8 wins once the weights can't stay in L2, so it's the one worth trying in an engine. And with decode captured in a CUDA graph, the BMMs cost much less in absolute terms than the eager numbers suggest.
+  Two more things differ from my setup, and both shrink the opportunity.
+
+  DeepSeek-V3 is trained and released in FP8 ([technical report](https://arxiv.org/abs/2412.19437)), so FP16 is not the production baseline. What SGLang does with these particular matmuls depends on the path. In the current [weight loader](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/deepseek_common/deepseek_weight_loader.py), a block-quantized FP8 checkpoint on CUDA has its `kv_b_proj` weights dequantized to BF16 unless the `SGLANG_USE_DEEPGEMM_BMM` flag is set, which is off by default. With the flag on a Hopper GPU, or with a per-tensor or per-channel FP8 checkpoint, the [forward path](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/deepseek_common/attention_forward_methods/forward_mla.py) runs the BMMs in FP8 through DeepGEMM or `bmm_fp8`. I read the main branch and haven't checked it against the commit I tested. Where the BMMs do run in FP8 the weights are 8 MB each, half of what I measured, and the INT4 question gets less interesting.
+
+  Under tensor parallelism the heads are sharded. SGLang divides attention heads across the attention TP group (`num_local_heads = num_heads // attn_tp_size` in [deepseek_v2.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/deepseek_v2.py)). At TP8 each GPU holds 16 heads, so a BMM's weights are 16 × 128 × 512 × 2 bytes = 2 MB in FP16. That is 0.6 µs of HBM time at 3.35 TB/s peak, derived, and small next to the 4.8 µs a 16 MB BMM takes graph-timed. I expect most of a TP8 BMM to be launch and latency cost that weight quantization doesn't touch, though I haven't measured one. Cutting 2 MB to 0.5 MB saves about 0.5 µs of HBM time per BMM at best. The 16 MB case I measured still applies to a single GPU holding all heads and to data-parallel attention, where each GPU keeps every head.
+
+  So the narrow claim I'd defend is that for FP16 weights on one GPU, a weight-only INT4 kernel needs to be much better than mine to win, and a W8A8 kernel can win when the weights stream from HBM. I did not run any of this inside an engine, and I did not measure a TP8-shaped BMM, which would be the first thing to add.
 </Section>
 
 <Section id="setup" title="Setup and harness check">
